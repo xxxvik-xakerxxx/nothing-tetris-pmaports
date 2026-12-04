@@ -70,7 +70,7 @@ index 2281d68..6db245f 100644
  obj-$(CONFIG_INPUT_GPIO_ROTARY_ENCODER)	+= rotary_encoder.o
 diff --git a/drivers/input/misc/rt6010.c b/drivers/input/misc/rt6010.c
 new file mode 100644
-index 0000000..ec0c1ad
+index 0000000..eb584c1
 --- /dev/null
 +++ b/drivers/input/misc/rt6010.c
 @@ -0,0 +1,787 @@
@@ -624,7 +624,7 @@ index 0000000..ec0c1ad
 +static int rt6010_play_effect(struct input_dev *input, void *data,
 +			      struct ff_effect *effect)
 +{
-+	struct rt6010 *rt = data;
++	struct rt6010 *rt = input_get_drvdata(input);
 +	unsigned long flags;
 +
 +	if (READ_ONCE(rt->suspended))
@@ -767,7 +767,7 @@ index 0000000..ec0c1ad
 +	input_set_drvdata(rt->input, rt);
 +	input_set_capability(rt->input, EV_FF, FF_RUMBLE);
 +
-+	error = input_ff_create_memless(rt->input, rt, rt6010_play_effect);
++	error = input_ff_create_memless(rt->input, NULL, rt6010_play_effect);
 +	if (error)
 +		return dev_err_probe(dev, error,
 +				     "failed to create FF_RUMBLE frontend\n");

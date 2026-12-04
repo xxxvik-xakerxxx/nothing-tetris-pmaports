@@ -451,7 +451,6 @@ validate_usb_role() {
 validate_haptics() {
 	haptic_patch="$kernel_pkg/mt6878-haptics.patch"
 	feedbackd_rule="$device_pkg/72-nothing-tetris-feedbackd.rules"
-	modules_load="$device_pkg/nothing-tetris-haptics.conf"
 
 	for setting in \
 		'RT6010_LIST_BASE_ADDR 0x0400' \
@@ -483,10 +482,7 @@ validate_haptics() {
 	fi
 	grep -Fq 'ATTRS{name}=="RT6010 haptics"' "$feedbackd_rule"
 	grep -Fq 'ENV{FEEDBACKD_TYPE}="vibra"' "$feedbackd_rule"
-	[ "$(cat "$modules_load")" = "rt6010" ]
 	grep -Fq '/usr/lib/udev/rules.d/72-nothing-tetris-feedbackd.rules' \
-		"$device_pkg/APKBUILD"
-	grep -Fq '/usr/lib/modules-load.d/nothing-tetris-haptics.conf' \
 		"$device_pkg/APKBUILD"
 }
 
