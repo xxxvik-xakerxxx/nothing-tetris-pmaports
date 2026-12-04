@@ -42,6 +42,7 @@ OBJECTS = (
     "drivers/gpu/drm/sysfb/drm_sysfb_modeset.o",
     "drivers/phy/mediatek/phy-mtk-mipi-dsi-mt6878.o",
     "drivers/clk/mediatek/clk-mt6878-audio.o",
+    "drivers/clk/mediatek/clk-mt6878-mfg.o",
     "drivers/pmdomain/mediatek/mtk-pm-domains.o",
     "drivers/regulator/mt6363-tetris-regulator.o",
     "drivers/spmi/spmi-mtk-pmif.o",
