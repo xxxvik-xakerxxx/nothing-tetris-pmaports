@@ -3,7 +3,7 @@ maintainer="BotchedRPR <igor.belwon@mentallysanemainliners.org>"
 pkgname=linux-postmarketos-mediatek-mt6878
 # Keep upgrades from the older Tetris 7.2.1 APKs; the source pin is Linux 7.2.0.
 pkgver=7.2.1
-pkgrel=197
+pkgrel=198
 pkgdesc="Mainline Linux kernel for MediaTek MT6878 devices"
 arch="aarch64"
 _carch="arm64"
@@ -306,6 +306,7 @@ _audio_make() {
 	_moddir="$1"
 	shift
 
+	# External Kbuild options select objects but do not update autoconf.h.
 	_jobs="${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN || echo 4)}"
 	make -j"$_jobs" -C "$builddir" M="$_moddir" \
 		ARCH="$_carch" LLVM=1 \
@@ -327,6 +328,8 @@ _audio_make() {
 		CONFIG_SND_SOC_MT6369_ACCDET=n \
 		KCFLAGS="-DSKIP_SB_PBM \
 			-DCONFIG_MT6685_AUDCLK_MODULE=1 \
+			-DCONFIG_MEDIATEK_SPMI_PMIC_ADC_MODULE=1 \
+			-DCONFIG_MT635X_EFUSE_MODULE=1 \
 			-I$_devmods_dir/include \
 			-I$_devmods_dir/drivers/misc/mediatek/include \
 			$(_vendor_kcflags)" \
