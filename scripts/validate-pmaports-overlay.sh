@@ -1012,7 +1012,7 @@ validate_compile_only_boundaries() {
 	grep -Fq '0086-drm-mediatek-match-MT6878-native-display-state.patch' \
 		"$kernel_apkbuild"
 	grep -Fq 'mipi_dsi_generic_write_multi(dsi_ctx, data, len);' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
+		"$kernel_pkg/0050-drm-panel-samsung-s6e8fc3x02.patch"
 	grep -Fq '0x0c140a0c,' \
 		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
 	grep -Fq 'mtk_dsi_mask(dsi, DSI_PSCTRL, DSI_PS_WC | DSI_PS_SEL,' \
