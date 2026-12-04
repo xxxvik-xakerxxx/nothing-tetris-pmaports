@@ -187,10 +187,41 @@ index 5c1e496..33372e1 100644
  
  	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 diff --git a/sound/soc/mediatek/common/mtk-afe-platform-driver.c b/sound/soc/mediatek/common/mtk-afe-platform-driver.c
-index aa66d3a..11457c2 100644
+index aa66d3a..9e65f91 100644
 --- a/sound/soc/mediatek/common/mtk-afe-platform-driver.c
 +++ b/sound/soc/mediatek/common/mtk-afe-platform-driver.c
-@@ -100,9 +100,9 @@ EXPORT_SYMBOL_GPL(mtk_afe_pcm_open);
+@@ -49,6 +49,7 @@ EXPORT_SYMBOL_GPL(mtk_afe_combine_sub_dai);
+ int mtk_afe_add_sub_dai_control(struct snd_soc_component *component)
+ {
+ 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
++	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(component);
+ 	struct mtk_base_afe_dai *dai;
+ 
+ 	list_for_each_entry(dai, &afe->sub_dais, list) {
+@@ -58,19 +59,19 @@ int mtk_afe_add_sub_dai_control(struct snd_soc_component *component)
+ 						       dai->num_controls);
+ 
+ 		if (dai->dapm_widgets)
+-			snd_soc_dapm_new_controls(&component->dapm,
++			snd_soc_dapm_new_controls(dapm,
+ 						  dai->dapm_widgets,
+ 						  dai->num_dapm_widgets);
+ 	}
+ 	/* add routes after all widgets are added */
+ 	list_for_each_entry(dai, &afe->sub_dais, list) {
+ 		if (dai->dapm_routes)
+-			snd_soc_dapm_add_routes(&component->dapm,
++			snd_soc_dapm_add_routes(dapm,
+ 						dai->dapm_routes,
+ 						dai->num_dapm_routes);
+ 	}
+ 
+-	snd_soc_dapm_new_widgets(component->dapm.card);
++	snd_soc_dapm_new_widgets(component->card);
+ 
+ 	return 0;
+ 
+@@ -100,9 +101,9 @@ EXPORT_SYMBOL_GPL(mtk_afe_pcm_open);
  snd_pcm_uframes_t mtk_afe_pcm_pointer(struct snd_soc_component *component,
  				      struct snd_pcm_substream *substream)
  {
@@ -202,7 +233,7 @@ index aa66d3a..11457c2 100644
  	const struct mtk_base_memif_data *memif_data = memif->data;
  	struct regmap *regmap = afe->regmap;
  	struct device *dev = afe->dev;
-@@ -144,10 +144,10 @@ static void *get_dma_ptr(struct snd_pcm_runtime *runtime,
+@@ -144,10 +145,10 @@ static void *get_dma_ptr(struct snd_pcm_runtime *runtime,
  /* default copy_user ops for write; used for both interleaved and non- modes */
  static int default_write_copy(struct snd_pcm_substream *substream,
  			      int channel, unsigned long hwoff,
@@ -216,7 +247,7 @@ index aa66d3a..11457c2 100644
  		return -EFAULT;
  	return 0;
  }
-@@ -155,11 +155,10 @@ static int default_write_copy(struct snd_pcm_substream *substream,
+@@ -155,11 +156,10 @@ static int default_write_copy(struct snd_pcm_substream *substream,
  /* default copy_user ops for read; used for both interleaved and non- modes */
  static int default_read_copy(struct snd_pcm_substream *substream,
  			     int channel, unsigned long hwoff,
@@ -231,7 +262,7 @@ index aa66d3a..11457c2 100644
  		return -EFAULT;
  	return 0;
  }
-@@ -167,7 +166,7 @@ static int default_read_copy(struct snd_pcm_substream *substream,
+@@ -167,7 +167,7 @@ static int default_read_copy(struct snd_pcm_substream *substream,
  int mtk_afe_pcm_copy_user(struct snd_soc_component *component,
  			  struct snd_pcm_substream *substream,
  			  int channel, unsigned long hwoff,
@@ -240,7 +271,7 @@ index aa66d3a..11457c2 100644
  {
  	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
  	int is_playback = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
-@@ -175,7 +174,7 @@ int mtk_afe_pcm_copy_user(struct snd_soc_component *component,
+@@ -175,23 +175,18 @@ int mtk_afe_pcm_copy_user(struct snd_soc_component *component,
  	int ret;
  
  	struct snd_soc_pcm_runtime *rtd = substream->private_data;
@@ -249,22 +280,27 @@ index aa66d3a..11457c2 100644
  	int memif_num = cpu_dai->id;
  	struct mtk_base_afe_memif *memif = &afe->memif[memif_num];
  
-@@ -183,12 +182,12 @@ int mtk_afe_pcm_copy_user(struct snd_soc_component *component,
+ 	sp_copy = is_playback ? default_write_copy : default_read_copy;
  
- 	if (afe->copy && !(memif->fast_palyback == 1)) {
- 		ret = afe->copy(substream, channel, hwoff,
+-	if (afe->copy && !(memif->fast_palyback == 1)) {
+-		ret = afe->copy(substream, channel, hwoff,
 -				(void __user *)buf, bytes, sp_copy);
-+				iter, bytes, sp_copy);
- 		if (ret)
- 			return -EFAULT;
- 	} else {
- 		sp_copy(substream, channel, hwoff,
+-		if (ret)
+-			return -EFAULT;
+-	} else {
+-		sp_copy(substream, channel, hwoff,
 -			(void __user *)buf, bytes);
-+			iter, bytes);
++	if (afe->copy && memif->fast_palyback != 1) {
++		ret = afe->copy(substream, channel, hwoff, iter, bytes, sp_copy);
++		return ret ? -EFAULT : 0;
  	}
  
- 	return 0;
-@@ -201,7 +200,7 @@ int mtk_afe_pcm_ack(struct snd_pcm_substream *substream)
+-	return 0;
++	return sp_copy(substream, channel, hwoff, iter, bytes);
+ }
+ EXPORT_SYMBOL_GPL(mtk_afe_pcm_copy_user);
+ 
+@@ -201,7 +196,7 @@ int mtk_afe_pcm_ack(struct snd_pcm_substream *substream)
  	struct snd_soc_component *component =
  		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
  	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(component);
@@ -273,7 +309,17 @@ index aa66d3a..11457c2 100644
  	struct mtk_base_afe_memif *memif = &afe->memif[cpu_dai->id];
  
  	if (!memif->ack_enable)
-@@ -252,4 +251,3 @@ EXPORT_SYMBOL_GPL(mtk_afe_pcm_platform);
+@@ -244,12 +239,11 @@ EXPORT_SYMBOL_GPL(mtk_afe_pcm_free);
+ const struct snd_soc_component_driver mtk_afe_pcm_platform = {
+ 	.name		= AFE_PCM_NAME,
+ 	.pointer	= mtk_afe_pcm_pointer,
+-	.pcm_construct	= mtk_afe_pcm_new,
+-	.pcm_destruct	= mtk_afe_pcm_free,
++	.pcm_new	= mtk_afe_pcm_new,
++	.pcm_free	= mtk_afe_pcm_free,
+ };
+ EXPORT_SYMBOL_GPL(mtk_afe_pcm_platform);
+ 
  MODULE_DESCRIPTION("Mediatek simple platform driver");
  MODULE_AUTHOR("Garlic Tseng <garlic.tseng@mediatek.com>");
  MODULE_LICENSE("GPL v2");
@@ -491,7 +537,7 @@ index 4bc3f47..1cfa087 100644
  	MT6878_AFE_GPIO_DAT_MISO0_ON,
  	MT6878_AFE_GPIO_DAT_MISO1_OFF,
 diff --git a/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c b/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c
-index 9289296..3c88c07 100644
+index 9289296..5a90e7c 100644
 --- a/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c
 +++ b/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c
 @@ -11,6 +11,7 @@
@@ -583,8 +629,14 @@ index 9289296..3c88c07 100644
  	&bin_attr_afe_dump,
  	NULL,
  };
-@@ -4965,7 +4966,7 @@ static const struct snd_soc_component_driver mt6878_afe_component = {
- 	.pcm_destruct = mtk_afe_pcm_free,
+@@ -4961,11 +4962,11 @@ static int mt6878_afe_component_probe(struct snd_soc_component *component)
+ static const struct snd_soc_component_driver mt6878_afe_component = {
+ 	.name = AFE_PCM_NAME,
+ 	.probe = mt6878_afe_component_probe,
+-	.pcm_construct = mtk_afe_pcm_new,
+-	.pcm_destruct = mtk_afe_pcm_free,
++	.pcm_new = mtk_afe_pcm_new,
++	.pcm_free = mtk_afe_pcm_free,
  	.open = mtk_afe_pcm_open,
  	.pointer = mtk_afe_pcm_pointer,
 -	.copy_user = mtk_afe_pcm_copy_user,
@@ -644,7 +696,7 @@ index c5b8371..18a1b7c 100644
  }
 -
 diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
-index b50a756..4cf02f4 100644
+index b50a756..f3e16f9 100644
 --- a/sound/soc/mediatek/mt6878/mt6878-mt6369.c
 +++ b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
 @@ -294,7 +294,7 @@ static int mt6878_mt6369_i2s_hw_params(struct snd_pcm_substream *substream,
@@ -656,6 +708,15 @@ index b50a756..4cf02f4 100644
  
  	return snd_soc_dai_set_sysclk(cpu_dai,
  				      0, mclk_fs, SND_SOC_CLOCK_OUT);
+@@ -460,7 +460,7 @@ static int mt6878_mt6369_init(struct snd_soc_pcm_runtime *rtd)
+ 	struct mt6878_afe_private *afe_priv = afe->platform_priv;
+ 	struct snd_soc_component *codec_component =
+ 		snd_soc_rtdcom_lookup(rtd, CODEC_MT6369_NAME);
+-	struct snd_soc_dapm_context *dapm = &rtd->card->dapm;
++	struct snd_soc_dapm_context *dapm = snd_soc_card_to_dapm(rtd->card);
+ 	struct mt6369_codec_ops ops;
+ 
+ 	if (!MT6369_PROBE_DONE) {
 @@ -994,7 +994,7 @@ static struct snd_soc_dai_link mt6878_mt6369_dai_links[] = {
  		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
  			    SND_SOC_DPCM_TRIGGER_PRE},
