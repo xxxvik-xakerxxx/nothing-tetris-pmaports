@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 import tarfile
+import time
+import urllib.error
 import urllib.request
 
 
@@ -913,6 +915,43 @@ def config_options(kernel, output, research_owners):
     return options
 
 
+def fetch_kernel_archive(archive, url):
+    for delay in (15, 30, 0):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as dest:
+                shutil.copyfileobj(response, dest)
+            return
+        except urllib.error.HTTPError as error:
+            if error.code != 429 or not delay:
+                raise
+            retry_after = error.headers.get("Retry-After", "")
+            if retry_after.isascii() and retry_after.isdecimal():
+                delay = max(delay, int(retry_after))
+                if delay > 60:
+                    raise
+            error.close()
+            print(f"Kernel archive rate-limited; retrying in {delay}s", flush=True)
+            time.sleep(delay)
+
+
+def prepare_kernel_archive(work, manifest, cache):
+    archive = work / manifest["archive"]
+    cached = cache / archive.name if cache else None
+    reused = cached is not None and cached.is_file()
+    if reused:
+        archive.hardlink_to(cached)
+    else:
+        url = f'https://github.com/MT6878-mainline/linux/archive/{manifest["kernel_commit"]}.tar.gz'
+        fetch_kernel_archive(archive, url)
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha512").hexdigest() != manifest["archive_sha512"]:
+            raise ValueError("kernel archive checksum mismatch")
+    if cached is not None and not reused:
+        cache.mkdir(parents=True, exist_ok=True)
+        cached.hardlink_to(archive)
+    return archive
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-only", action="store_true")
@@ -925,6 +964,8 @@ def main():
     parser.add_argument("--gnss-tx-module", action="store_true",
                         help="CI-only full v051 baseline and staged TX module link with real suppliers")
     parser.add_argument("--work", type=Path, default=Path("/tmp/tetris-kernel-smoke"))
+    parser.add_argument("--archive-cache", type=Path,
+                        help="reuse the verified kernel archive on the same filesystem as --work")
     args = parser.parse_args()
     if sum((args.dt_only, args.prepare_only, args.research_owners, args.gnss_tx_module)) > 1:
         parser.error("DT-only, source-only, driver-owner and GNSS module modes are separate experiments")
@@ -999,13 +1040,7 @@ def main():
         manifest["scope"] = manifest["gnss_nonblocking_tx_module"]["scope"]
     manifest_file = report / "BUILD-MANIFEST.json"
     manifest_file.write_text(json.dumps(manifest, indent=2) + "\n")
-    archive = args.work / manifest["archive"]
-    url = f'https://github.com/MT6878-mainline/linux/archive/{manifest["kernel_commit"]}.tar.gz'
-    with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as dest:
-        shutil.copyfileobj(response, dest)
-    with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha512").hexdigest() != manifest["archive_sha512"]:
-            raise ValueError("kernel archive checksum mismatch")
+    archive = prepare_kernel_archive(args.work, manifest, args.archive_cache)
     with tarfile.open(archive) as tar:
         tar.extractall(args.work, filter="data")
     kernel = args.work / f'linux-{manifest["kernel_commit"]}'
