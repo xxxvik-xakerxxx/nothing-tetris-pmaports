@@ -1,7 +1,8 @@
-# Nothing CMF Phone 1: postmarketOS
+# Nothing CMF Phone 1: Nura
 
-Experimental postmarketOS overlay for `nothing-tetris` (A015, MT6878 /
-Dimensity 7300), Linux 6.18 and Phosh. Not a daily-driver release.
+Experimental [Nura](https://nura.eco/) (formerly postmarketOS) edge overlay for
+`nothing-tetris` (A015, MT6878 / Dimensity 7300), Linux 6.18 and Phosh. Not a
+daily-driver release.
 
 **[Read the installation guide and FAQ before flashing](docs/INSTALL.md).**
 Flashing can erase data or brick the phone. Use at your own risk; the project

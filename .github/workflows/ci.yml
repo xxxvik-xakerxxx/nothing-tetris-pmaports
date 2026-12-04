@@ -45,8 +45,8 @@ permissions:
   contents: read
 
 env:
-  PMBOOTSTRAP_COMMIT: ea17c1499b7f82d5829849314e89b23684919141
-  PMAPORTS_COMMIT: 7ea600ada6d4716b500bda0d6a17ba396be05b5c
+  PMBOOTSTRAP_COMMIT: 50ced16d4766c4c5c4f7bfdd48076ad36d67bbfd
+  PMAPORTS_COMMIT: dd4a1bc332238f318b2d100899352c5b28c3396d
   TETRIS_UBOOT_COMMIT: dcb20ce71f5361a4492649d46650d59e9b2cbbc4
   TETRIS_UBOOT_SHA256: 71b474fe0c4cfbdfa33fb9ddef51b835b1bf2c367afc84f5ee4a6d85061a6967
   NOTHING_DEVICE_MODULES_COMMIT: ee2be53cb75670b548948636a0db1d1ff112bf12
@@ -807,19 +807,19 @@ jobs:
             libarchive-tools \
             openssl-dev parted patch py3-yaml python3 rsync sfdisk sudo tar \
             u-boot-tools util-linux xz zstd
-      - name: Fetch upstream pmaports and pmbootstrap
+      - name: Fetch Nura pmaports and pmbootstrap
         run: |
           cd /work
           mkdir -p upstream/pmbootstrap upstream/pmaports
           git -C upstream/pmbootstrap init
           git -C upstream/pmbootstrap remote add origin \
-            https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git
+            https://gitlab.nura.eco/nura/pmbootstrap.git
           git -C upstream/pmbootstrap fetch --depth=1 origin "$PMBOOTSTRAP_COMMIT"
           git -C upstream/pmbootstrap checkout --detach FETCH_HEAD
           test "$(git -C upstream/pmbootstrap rev-parse HEAD)" = "$PMBOOTSTRAP_COMMIT"
           git -C upstream/pmaports init
           git -C upstream/pmaports remote add origin \
-            https://gitlab.postmarketos.org/postmarketOS/pmaports.git
+            https://gitlab.nura.eco/nura/pmaports.git
           git -C upstream/pmaports fetch --depth=1 origin "$PMAPORTS_COMMIT"
           git -C upstream/pmaports checkout --detach FETCH_HEAD
           test "$(git -C upstream/pmaports rev-parse HEAD)" = "$PMAPORTS_COMMIT"
@@ -869,7 +869,8 @@ jobs:
           mkdir -p /pmwork/work/cache_ccache_x86_64
           mkdir -p /pmwork/work/cache_sccache
           mkdir -p /pmwork/work/packages
-          printf "8\n" > /pmwork/work/version
+          cd /work/upstream/pmbootstrap
+          python3 -c 'from pmb.config import work_version; print(work_version)' > /pmwork/work/version
       - name: Restore pmbootstrap cache
         id: pmbootstrap-cache
         uses: actions/cache/restore@v5

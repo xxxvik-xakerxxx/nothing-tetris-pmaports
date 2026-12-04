@@ -21,17 +21,6 @@ class SensorPackageStaging(unittest.TestCase):
             git = tools / "git"
             git.write_text("#!/bin/sh\nexit 0\n")
             git.chmod(0o755)
-            initramfs = tree / "main/postmarketos-initramfs/tests"
-            initramfs.mkdir(parents=True)
-            (initramfs.parent / "APKBUILD").write_text("pkgver=3.12.3\n")
-            (initramfs / "01-parse-cmdline-testlib.sh").touch()
-            (initramfs.parent / "init_functions.sh").write_text(
-                "derive_usb_network_mac_pair() { :; }\n")
-            (tree / "deviceinfo_schema.toml").write_text(
-                "[variable.usb.usb_network_mac_seed_path]\n")
-            stable = initramfs / "03-usb-stable-mac-testlib.sh"
-            stable.touch()
-            stable.chmod(0o755)
             subprocess.run(
                 ["sh", str(ROOT / "scripts/apply-pmaports-patches.sh"), str(tree)],
                 env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
