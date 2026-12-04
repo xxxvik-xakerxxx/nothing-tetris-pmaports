@@ -16,6 +16,10 @@ on:
         description: Compile packaged candidate AArch64 objects without install images
         type: boolean
         default: false
+      readonly_diagnostics:
+        description: Also export separate read-only GPU and modem diagnostic boot images
+        type: boolean
+        default: false
       research_owner_smoke:
         description: Also compile default-off GPU/modem ownership sources, without install images
         type: boolean
@@ -96,25 +100,6 @@ jobs:
           git -C upstream/linux-packaged checkout --detach FETCH_HEAD
           test "$(git -C upstream/linux-packaged rev-parse HEAD)" = "$kernel_rev"
           python3 ci/check-kernel-patch-stack.py upstream/linux-packaged
-      - name: Select Linux 6.18 baseline for frozen native prerequisite tests
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ env.TETRIS_LINUX_618_OVERLAY }}
-      - name: Validate isolated kernel object inputs
-        run: |
-          git fetch --no-tags --depth=1 origin \
-            cbb777d415b564c1e40598740288c0c9d953e745 \
-            0f2b9b3e3eb894a15ef7fedb2266dd59f5726e04
-          python3 ci/test-kernel-object-smoke.py
-          python3 -B ci/test-native-camera-link.py
-          python3 -B ci/test-native-camera-stream-smoke.py
-          python3 -B patches/modem/md-pm-integration/native-link/test_static.py ABIParserTests
-          python3 -B ci/test-native-modem-image.py
-          python3 -B ci/test-gnss-tx-image.py
-          python3 -B ci/test-native-gnss-image.py
-          python3 -B ci/test-native-gnss-candidate-image.py
-          python3 ci/kernel-object-smoke.py --plan-only
-          python3 -B patches/modem/drafts/runtime-hif-dt/test_dt.py
       - name: Verify bounded stock asset selection
         run: python3 ci/test-extract-stock-port-assets.py
       - name: Validate MT6878 display route
@@ -134,6 +119,25 @@ jobs:
           sudo apt-get install --no-install-recommends -y e2fsprogs android-sdk-libsparse-utils util-linux
           python3 ci/test-seal-install-images.py --native-fixtures
           python3 ci/test-initramfs-check.py
+      - name: Select Linux 6.18 baseline for frozen native prerequisite tests
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TETRIS_LINUX_618_OVERLAY }}
+      - name: Validate isolated kernel object inputs
+        run: |
+          git fetch --no-tags --depth=1 origin \
+            cbb777d415b564c1e40598740288c0c9d953e745 \
+            0f2b9b3e3eb894a15ef7fedb2266dd59f5726e04
+          python3 ci/test-kernel-object-smoke.py
+          python3 -B ci/test-native-camera-link.py
+          python3 -B ci/test-native-camera-stream-smoke.py
+          python3 -B patches/modem/md-pm-integration/native-link/test_static.py ABIParserTests
+          python3 -B ci/test-native-modem-image.py
+          python3 -B ci/test-gnss-tx-image.py
+          python3 -B ci/test-native-gnss-image.py
+          python3 -B ci/test-native-gnss-candidate-image.py
+          python3 ci/kernel-object-smoke.py --plan-only
+          python3 -B patches/modem/drafts/runtime-hif-dt/test_dt.py
       - name: Fetch native display source
         run: |
           mkdir -p upstream/linux
@@ -655,7 +659,7 @@ jobs:
           if-no-files-found: warn
 
   build-pmaports:
-    needs: [validate-overlay, kernel-object-smoke, gnss-sealed-loader, build-gnss-bionic-adapter]
+    needs: [validate-overlay, kernel-object-smoke]
     if: ${{ github.event_name != 'pull_request' && !inputs.validation_only && !inputs.kernel_smoke_only && !inputs.research_owner_smoke }}
     runs-on: ubuntu-latest
     container:
@@ -763,10 +767,6 @@ jobs:
           ./pmbootstrap.py --as-root \
             --work /pmwork/work \
             -c /work/ci/pmbootstrap-aarch64.cfg \
-            checksum linux-postmarketos-mediatek-mt6878
-          ./pmbootstrap.py --as-root \
-            --work /pmwork/work \
-            -c /work/ci/pmbootstrap-aarch64.cfg \
             build --force --lax linux-postmarketos-mediatek-mt6878 --arch aarch64 ||
             { tail -n 300 /pmwork/work/log.txt || true; exit 1; }
       - name: Preserve configured kernel exports and DTB
@@ -793,25 +793,13 @@ jobs:
           ./pmbootstrap.py --as-root \
             --work /pmwork/work \
             -c /work/ci/pmbootstrap-aarch64.cfg \
-            checksum postmarketos-initramfs
-          ./pmbootstrap.py --as-root \
-            --work /pmwork/work \
-            -c /work/ci/pmbootstrap-aarch64.cfg \
             build --force --lax postmarketos-initramfs --arch aarch64 ||
             { tail -n 300 /pmwork/work/log.txt || true; exit 1; }
           ./pmbootstrap.py --as-root \
             --work /pmwork/work \
             -c /work/ci/pmbootstrap-aarch64.cfg \
-            checksum firmware-nothing-tetris
-          ./pmbootstrap.py --as-root \
-            --work /pmwork/work \
-            -c /work/ci/pmbootstrap-aarch64.cfg \
             build --force --lax firmware-nothing-tetris --arch aarch64 ||
             { tail -n 300 /pmwork/work/log.txt || true; exit 1; }
-          ./pmbootstrap.py --as-root \
-            --work /pmwork/work \
-            -c /work/ci/pmbootstrap-aarch64.cfg \
-            checksum device-nothing-tetris
           ./pmbootstrap.py --as-root \
             --work /pmwork/work \
             -c /work/ci/pmbootstrap-aarch64.cfg \
@@ -1260,7 +1248,7 @@ jobs:
           find /work/out -maxdepth 1 -type f -print
           test -n "$(find /work/out -maxdepth 1 -type f -print -quit)"
       - name: Build isolated read-only diagnostic boot artifacts
-        if: ${{ !inputs.native_modem_first_off }}
+        if: ${{ inputs.readonly_diagnostics && !inputs.native_modem_first_off }}
         run: |
           native=/work/checked-dtbs/mt6878-nothing-tetris-native.dtb
           diagnostics=/work/checked-dtbs
@@ -1286,7 +1274,7 @@ jobs:
           sha256sum --check SHA256SUMS
       - name: Upload isolated read-only diagnostics
         uses: actions/upload-artifact@v7
-        if: ${{ !inputs.native_modem_first_off }}
+        if: ${{ inputs.readonly_diagnostics && !inputs.native_modem_first_off }}
         with:
           name: nothing-tetris-readonly-diagnostics
           path: /work/out/readonly-diagnostics/

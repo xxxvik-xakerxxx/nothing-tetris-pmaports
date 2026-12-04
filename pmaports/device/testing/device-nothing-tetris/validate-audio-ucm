@@ -2,7 +2,6 @@
 set -eu
 
 ucm=${1:?usage: validate-audio-ucm HIFI_CONF}
-speaker_sha256=a166a0cd602ee86328fbed2c422313fb759545eeac91453b6e26455c3fe61192
 earpiece_sha256=ea98656c0c27a5401d437db8f33e08f14d8263b3aa73cb8b0fdd93f4d5d77ff5
 
 extract_section() {
@@ -24,8 +23,14 @@ section_sha256() {
 	extract_section "$1" | sha256sum | awk '{ print $1 }'
 }
 
-if [ "$(section_sha256 'SectionDevice."Speaker" {')" != "$speaker_sha256" ]; then
-	echo "Speaker UCM section changed from the 1f8aef1 baseline" >&2
+speaker=$(extract_section 'SectionDevice."Speaker" {')
+for channel in 1 2; do
+	for state in 0 1; do
+		printf '%s\n' "$speaker" | grep -Fq "name='I2SOUT4_CH$channel DL6_CH$channel' $state"
+	done
+done
+if printf '%s\n' "$speaker" | grep -Fq "name='PCM Playback Volume'"; then
+	echo "Speaker UCM must preserve the codec playback volume" >&2
 	exit 1
 fi
 if [ "$(section_sha256 'SectionDevice."Earpiece" {')" != "$earpiece_sha256" ]; then
@@ -37,7 +42,7 @@ awk '
 	/^SectionVerb \{/ { section = "verb" }
 	/^SectionDevice\./ { section = "other" }
 	/^SectionDevice\."Mic" \{/ { section = "mic" }
-	/UL9_CH[12] ADDA_UL_CH[12]|PGA_[LR]_Mux|ADC_[LR]_Mux|PGA[12] Volume/ {
+	/UL9_CH[12] ADDA_UL_CH[12]|PGA_[LR]_Mux|ADC_[LR]_Mux|PGA[12] Volume|CM1_UL_MUX|ADDA_UL_Mux|AIF Out Mux|UL_SRC_MUX|MISO[01]_MUX/ {
 		mic_controls++
 		if (section != "mic")
 			bad_scope = 1
@@ -47,7 +52,7 @@ awk '
 	section == "mic" && /^[[:space:]]*CaptureRate 48000$/ { capture_rate++ }
 	section == "mic" && /^[[:space:]]*CapturePriority 200$/ { capture_priority++ }
 	END {
-		if (bad_scope || mic_controls != 16) {
+		if (bad_scope || mic_controls != 22) {
 			print "microphone controls must occur only in the Mic device" > "/dev/stderr"
 			exit 1
 		}

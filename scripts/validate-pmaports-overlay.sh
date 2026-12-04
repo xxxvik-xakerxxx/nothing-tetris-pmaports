@@ -261,7 +261,6 @@ validate_power_and_audio_config() {
 	test "$(grep -c 'PlaybackChannelPos0 FL' "$audio_ucm")" -eq 2
 	test "$(grep -c 'PlaybackChannelPos1 FR' "$audio_ucm")" -eq 2
 	sh "$audio_ucm_validator" "$audio_ucm"
-	grep -Fq "name='PCM Playback Volume' 0" "$audio_ucm"
 	if grep -Eq 'LibraryConfig|type (dshare|route)' "$audio_ucm"; then
 		echo "audio UCM must use the live-validated direct DL6 transport" >&2
 		return 1
