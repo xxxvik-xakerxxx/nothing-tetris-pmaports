@@ -72,8 +72,12 @@ if [ -n "$expected_sha" ] && [ "$github_sha" != "$expected_sha" ]; then
 	exit 1
 fi
 
-case "$(sed -n 's/^kernel_release=//p' "$manifest")" in
-	6.18.*) ;;
+kernel_release=$(sed -n 's/^kernel_release=//p' "$manifest")
+case "$kernel_release" in
+	*[!A-Za-z0-9._+-]*) kernel_release= ;;
+esac
+case "$kernel_release" in
+	6.18.[0-9]*|7.2.[0-9]*) ;;
 	*)
 		echo "unexpected kernel_release in BUILD-MANIFEST" >&2
 		exit 1

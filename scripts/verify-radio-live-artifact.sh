@@ -59,8 +59,12 @@ if [ -n "$expected_sha" ] && [ "$github_sha" != "$expected_sha" ]; then
 	exit 1
 fi
 
-case "$(sed -n 's/^kernel_release=//p' "$manifest")" in
-	6.18.*) ;;
+kernel_release=$(sed -n 's/^kernel_release=//p' "$manifest")
+case "$kernel_release" in
+	*[!A-Za-z0-9._+-]*) kernel_release= ;;
+esac
+case "$kernel_release" in
+	6.18.[0-9]*|7.2.[0-9]*) ;;
 	*)
 		echo "unexpected kernel_release in radio manifest" >&2
 		exit 1
@@ -86,14 +90,15 @@ require_payload() {
 	}
 }
 
+module_dir="lib/modules/$kernel_release/extra/mediatek-connectivity"
 for path in \
-	lib/modules/6.18.0/extra/mediatek-connectivity/connadp.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/conninfra.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/connfem.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/wmtWifi.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/wlan_drv_gen4m_6878.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/bt_drv_6878.ko \
-	lib/modules/6.18.0/extra/mediatek-connectivity/gps_drv_dl_v051.ko \
+	"$module_dir/connadp.ko" \
+	"$module_dir/conninfra.ko" \
+	"$module_dir/connfem.ko" \
+	"$module_dir/wmtWifi.ko" \
+	"$module_dir/wlan_drv_gen4m_6878.ko" \
+	"$module_dir/bt_drv_6878.ko" \
+	"$module_dir/gps_drv_dl_v051.ko" \
 	usr/lib/firmware/connsys_wifi_mt6878_mt6631.bin \
 	usr/lib/firmware/connsys_bt_mt6878_mt6631.bin \
 	usr/lib/firmware/connsys_gnss_mt6878_mt6631.bin \
@@ -113,7 +118,7 @@ fi
 cat <<EOF
 Radio live artifact verification passed
 github_sha=$github_sha
-kernel_release=$(sed -n 's/^kernel_release=//p' "$manifest")
+kernel_release=$kernel_release
 connectivity_source=$(sed -n 's/^connectivity_source=//p' "$manifest")
 device_modules_source=$(sed -n 's/^device_modules_source=//p' "$manifest")
 required_uboot_commit=$(sed -n 's/^required_uboot_commit=//p' "$manifest")
