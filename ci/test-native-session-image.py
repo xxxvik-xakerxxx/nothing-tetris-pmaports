@@ -359,7 +359,7 @@ class ActualPinnedPatchApplication(unittest.TestCase):
             for relative in old.fixtures.BASE_FILES:
                 path = tree / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(old.CURRENT_APK if relative == APK else old.fixtures.FROZEN["pmaports/" + relative])
+                path.write_bytes(old.REVIEWED_APK if relative == APK else old.fixtures.FROZEN["pmaports/" + relative])
             _, manifest = old.fixtures.stage.inputs()
             for name in (*old.candidate.PATCHES, *manifest["prerequisite_sha512"]):
                 shutil.copyfile(ROOT / "pmaports" / old.fixtures.parent.KERNEL / name,

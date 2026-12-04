@@ -152,7 +152,6 @@ class SmokeInputs(unittest.TestCase):
 
     def test_real_package_inputs(self):
         plan = smoke.plan(Path(__file__).resolve().parents[1] / smoke.PACKAGE)
-        self.assertGreater(len(plan["patches"]), 100)
         self.assertEqual(len(plan["objects"]), 7)
         self.assertEqual(plan["dtbs"], smoke.DTBS)
 

@@ -978,60 +978,37 @@ validate_compile_only_boundaries() {
 		"$kernel_pkg/config-postmarketos-mediatek-mt6878.aarch64"
 	grep -Fq '# CONFIG_DRM_SYSFB_HELPER is not set' \
 		"$kernel_pkg/config-postmarketos-mediatek-mt6878.aarch64"
-	grep -Fq '0073-drm-mediatek-use-MT6878-panel-data-rate.patch' \
-		"$kernel_apkbuild"
-	grep -Fq '.fixed_data_rate = 1140000000,' \
-		"$kernel_pkg/0073-drm-mediatek-use-MT6878-panel-data-rate.patch"
-	grep -Fq '0081-drm-mediatek-frame-MT6878-DSC-pixel-stream.patch' \
-		"$kernel_apkbuild"
-	grep -Fq '#define COMPRESSED_PS_24BIT_RGB888' \
-		"$kernel_pkg/0081-drm-mediatek-frame-MT6878-DSC-pixel-stream.patch"
-	grep -Fq '#include <drm/display/drm_dsc.h>' \
-		"$kernel_pkg/0081-drm-mediatek-frame-MT6878-DSC-pixel-stream.patch"
-	grep -Fq 'dsi->dsc->slice_chunk_size * dsi->dsc->slice_count' \
-		"$kernel_pkg/0081-drm-mediatek-frame-MT6878-DSC-pixel-stream.patch"
-	grep -Fq 'DIV_ROUND_UP(ps_wc, dsi_buf_bpp)' \
-		"$kernel_pkg/0081-drm-mediatek-frame-MT6878-DSC-pixel-stream.patch"
-	grep -Fq '0082-drm-mediatek-fix-MT6878-DSC-RC-thresholds.patch' \
-		"$kernel_apkbuild"
-	grep -Fq 'reg_val |= dsc->rc_buf_thresh[i + j] << (j * 8);' \
-		"$kernel_pkg/0082-drm-mediatek-fix-MT6878-DSC-RC-thresholds.patch"
-	if grep -Eq '^\+.*rc_buf_thresh.*>> 6' \
-		"$kernel_pkg/0082-drm-mediatek-fix-MT6878-DSC-RC-thresholds.patch"; then
+	dsi_patch="$kernel_pkg/0068-drm-mediatek-add-MT6878-DSI-host-data.patch"
+	grep -Fq "${dsi_patch##*/}" "$kernel_apkbuild"
+	grep -Fq '.fixed_data_rate = 1140000000,' "$dsi_patch"
+	grep -Fq '#define COMPRESSED_PS_24BIT_RGB888' "$dsi_patch"
+	grep -Fq '#include <drm/display/drm_dsc.h>' "$dsi_patch"
+	grep -Fq 'dsi->dsc->slice_chunk_size * dsi->dsc->slice_count' "$dsi_patch"
+	grep -Fq 'DIV_ROUND_UP(ps_wc, dsi_buf_bpp)' "$dsi_patch"
+	grep -Fq '0x0c140a0c,' "$dsi_patch"
+	grep -Fq 'mtk_dsi_mask(dsi, DSI_PSCTRL, DSI_PS_WC | DSI_PS_SEL,' "$dsi_patch"
+	grep -Fq 'writel(0x000278d0, dsi->regs + DSI_TX_BUF_RW_TIMES);' "$dsi_patch"
+	dsc_patch="$kernel_pkg/0062-drm-mediatek-program-MT6878-DSC.patch"
+	grep -Fq "${dsc_patch##*/}" "$kernel_apkbuild"
+	grep -Fq 'reg_val |= dsc->rc_buf_thresh[i + j] << (j * 8);' "$dsc_patch"
+	if grep -Eq '^\+.*rc_buf_thresh.*>> 6' "$dsc_patch"; then
 		echo "MT6878 DSC RC threshold fix still applies a second scale shift" >&2
 		return 1
 	fi
-	grep -Fq '0085-drm-mediatek-program-MT6878-DSC-version.patch' \
-		"$kernel_apkbuild"
-	grep -Fq '#define DISP_REG_DSC_VERSION_MT6878' \
-		"$kernel_pkg/0085-drm-mediatek-program-MT6878-DSC-version.patch"
-	grep -Fq 'DSC_VERSION_1_1, &priv->cmdq_reg,' \
-		"$kernel_pkg/0085-drm-mediatek-program-MT6878-DSC-version.patch"
-	grep -Fq 'DSC_VERSION_MASK);' \
-		"$kernel_pkg/0085-drm-mediatek-program-MT6878-DSC-version.patch"
-	grep -Fq '0086-drm-mediatek-match-MT6878-native-display-state.patch' \
-		"$kernel_apkbuild"
-	grep -Fq 'mipi_dsi_generic_write_multi(dsi_ctx, data, len);' \
-		"$kernel_pkg/0050-drm-panel-samsung-s6e8fc3x02.patch"
-	grep -Fq '0x0c140a0c,' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
-	grep -Fq 'mtk_dsi_mask(dsi, DSI_PSCTRL, DSI_PS_WC | DSI_PS_SEL,' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
-	grep -Fq 'writel(0x000278d0, dsi->regs + DSI_TX_BUF_RW_TIMES);' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
-	grep -Fq '.reset_on_start = true,' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
-	grep -Fq 'DISP_REG_DSC_SPR);' \
-		"$kernel_pkg/0086-drm-mediatek-match-MT6878-native-display-state.patch"
-	grep -Fq '0088-drm-mediatek-use-MT6878-default-DSC-parameter-flow.patch' \
-		"$kernel_apkbuild"
-	grep -Fq 'dsc->slice_count > 1,' \
-		"$kernel_pkg/0088-drm-mediatek-use-MT6878-default-DSC-parameter-flow.patch"
-	if grep -Eq '^\+.*DSC_PARAM_LOAD_MODE[[:space:]]*\|' \
-		"$kernel_pkg/0088-drm-mediatek-use-MT6878-default-DSC-parameter-flow.patch"; then
+	grep -Fq '#define DISP_REG_DSC_VERSION_MT6878' "$dsc_patch"
+	grep -Fq 'DSC_VERSION_1_1, &priv->cmdq_reg,' "$dsc_patch"
+	grep -Fq 'DSC_VERSION_MASK);' "$dsc_patch"
+	grep -Fq 'DISP_REG_DSC_SPR);' "$dsc_patch"
+	grep -Fq 'dsc->slice_count > 1,' "$dsc_patch"
+	if grep -Eq '^\+.*DSC_PARAM_LOAD_MODE[[:space:]]*\|' "$dsc_patch"; then
 		echo "MT6878 DSC patch still enables vendor parameter-load mode" >&2
 		return 1
 	fi
+	ovl_patch="$kernel_pkg/0086-drm-mediatek-start-MT6878-OVL-atomically.patch"
+	grep -Fq "${ovl_patch##*/}" "$kernel_apkbuild"
+	grep -Fq 'mipi_dsi_generic_write_multi(dsi_ctx, data, len);' \
+		"$kernel_pkg/0050-drm-panel-samsung-s6e8fc3x02.patch"
+	grep -Fq '.reset_on_start = true,' "$ovl_patch"
 	grep -Fq 'compile-only pd9302a module must not be packaged' "$workflow"
 	grep -Fq 'compile-only MT6878 camera clock module must not be packaged' \
 		"$workflow"

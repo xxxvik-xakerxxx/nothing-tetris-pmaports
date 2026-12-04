@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,10 +24,18 @@ def module(name, filename):
 fixtures = module("candidate_frozen_fixtures", "test-gnss-tx-image.py")
 compose = module("candidate_frozen_composer", "stage-native-gnss-image.py")
 candidate = module("candidate_apk_bridge", "stage-native-gnss-candidate-image.py")
-CURRENT_APK = (fixtures.ROOT / "pmaports" / fixtures.parent.KERNEL / "APKBUILD").read_bytes()
-PATCH_BYTES = {name: (fixtures.ROOT / "pmaports" / fixtures.parent.KERNEL / name).read_bytes()
-               for name in candidate.PATCHES}
 APK = fixtures.parent.KERNEL + "/APKBUILD"
+
+
+def reviewed_input(relative):
+    return subprocess.check_output(
+        ["git", "-C", str(fixtures.ROOT), "show", f"{candidate.REVIEWED_SOURCE}:pmaports/{relative}"]
+    )
+
+
+REVIEWED_APK = reviewed_input(APK)
+PATCH_BYTES = {name: reviewed_input(fixtures.parent.KERNEL + "/" + name)
+               for name in candidate.PATCHES}
 CONFIG = fixtures.parent.KERNEL + "/" + fixtures.stage.CONFIG
 
 
@@ -63,7 +72,7 @@ class CandidateComposition(unittest.TestCase):
         for relative in fixtures.BASE_FILES:
             path = tree / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(CURRENT_APK if relative == APK else fixtures.FROZEN["pmaports/" + relative])
+            path.write_bytes(REVIEWED_APK if relative == APK else fixtures.FROZEN["pmaports/" + relative])
         for name in manifest["prerequisite_sha512"]:
             shutil.copyfile(fixtures.ROOT / "pmaports" / fixtures.parent.KERNEL / name,
                             tree / fixtures.parent.KERNEL / name)
@@ -94,9 +103,9 @@ class CandidateComposition(unittest.TestCase):
     def test_exact_two_deltas_and_patch_bytes_are_source_pinned(self):
         frozen = fixtures.FROZEN["pmaports/" + APK]
         self.assertEqual(candidate.digest(frozen), candidate.FROZEN_APK_SHA256)
-        self.assertEqual(candidate.digest(CURRENT_APK), candidate.REVIEWED_APK_SHA256)
+        self.assertEqual(candidate.digest(REVIEWED_APK), candidate.REVIEWED_APK_SHA256)
         restored = candidate.restore_reviewed_deltas(frozen.decode(), fixtures.parent).encode()
-        self.assertEqual(restored, CURRENT_APK)
+        self.assertEqual(restored, REVIEWED_APK)
         for name, data in PATCH_BYTES.items():
             self.assertEqual(candidate.digest(data, "sha512"), candidate.PATCHES[name])
         for filename, expected in candidate.HELPERS.items():
@@ -162,13 +171,13 @@ class CandidateComposition(unittest.TestCase):
                 self.populate(self.tree)
 
     def test_arbitrary_apk_changes_and_historical_apk_are_refused(self):
-        for data in (CURRENT_APK + b"\n", CURRENT_APK.replace(b"pkgrel=182\n", b"pkgrel=185\n"),
-                     CURRENT_APK.replace(b"--fuzz=0", b"--fuzz=1", 1),
+        for data in (REVIEWED_APK + b"\n", REVIEWED_APK.replace(b"pkgrel=182\n", b"pkgrel=185\n"),
+                     REVIEWED_APK.replace(b"--fuzz=0", b"--fuzz=1", 1),
                      fixtures.FROZEN["pmaports/" + APK]):
             with self.subTest(data_sha=candidate.digest(data)):
                 (self.tree / APK).write_bytes(data)
                 self.refused("exact two reviewed deltas")
-        (self.tree / APK).write_bytes(CURRENT_APK)
+        (self.tree / APK).write_bytes(REVIEWED_APK)
 
     def test_non_apk_frozen_inputs_cannot_be_normalized(self):
         for relative in fixtures.BASE_FILES[1:]:

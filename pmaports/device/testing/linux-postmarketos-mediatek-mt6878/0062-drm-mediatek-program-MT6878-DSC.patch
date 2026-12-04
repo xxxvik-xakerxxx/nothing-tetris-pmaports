@@ -3,25 +3,12 @@ From: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 Date: Sat, 5 Sep 2026 20:55:43 +0300
 Subject: [PATCH] drm: mediatek: program MT6878 display stream compression
 
-The generic MediaTek DSC component only selects relay mode.
-
-That cannot drive the DSC-only panel used by Nothing Tetris.
-
-Carry the panel DSC setup from the DSI peripheral into the DDP path.
-
-Program the MT6878 encoder geometry, PPS and rate-control registers.
-
-Other MediaTek SoCs retain the existing relay behavior.
+Program MT6878 DSC geometry, PPS, and the DSC 1.1 version field.
+Use the DRM-scaled rate-control thresholds without a second shift,
+keep SPR disabled, and use the default parameter-load flow.
 
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 ---
- drivers/gpu/drm/mediatek/mtk_crtc.c     |  10 ++
- drivers/gpu/drm/mediatek/mtk_ddp_comp.c | 153 ++++++++++++++++++++++++
- drivers/gpu/drm/mediatek/mtk_ddp_comp.h |  12 ++
- drivers/gpu/drm/mediatek/mtk_disp_drv.h |   3 +
- drivers/gpu/drm/mediatek/mtk_drm_drv.c  |   2 +
- drivers/gpu/drm/mediatek/mtk_dsi.c      |   9 ++
- 6 files changed, 189 insertions(+)
 
 diff --git a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
 index c4c6d02..cb203fd 100644
@@ -65,7 +52,7 @@ index c4c6d02..cb203fd 100644
  		mtk_ddp_comp_start(comp);
  	}
 diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
-index ac6620e..e14edc2 100644
+index ac6620e..b55d195 100644
 --- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
 +++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
 @@ -12,6 +12,7 @@
@@ -76,10 +63,11 @@ index ac6620e..e14edc2 100644
  #include <drm/drm_print.h>
  
  #include "mtk_crtc.h"
-@@ -45,6 +46,24 @@
+@@ -45,6 +46,27 @@
  #define DSC_DUAL_INOUT				BIT(2)
  #define DSC_BYPASS				BIT(4)
  #define DSC_UFOE_SEL				BIT(16)
++#define DISP_REG_DSC_SPR			0x0014
 +#define DISP_REG_DSC_PIC_W			0x0018
 +#define DISP_REG_DSC_PIC_H			0x001c
 +#define DISP_REG_DSC_SLICE_W			0x0020
@@ -87,7 +75,6 @@ index ac6620e..e14edc2 100644
 +#define DISP_REG_DSC_CHUNK_SIZE			0x0028
 +#define DISP_REG_DSC_BUF_SIZE			0x002c
 +#define DISP_REG_DSC_MODE			0x0030
-+#define DSC_PARAM_LOAD_MODE			BIT(16)
 +#define DISP_REG_DSC_CFG			0x0034
 +#define DISP_REG_DSC_PAD			0x0038
 +#define DISP_REG_DSC_ENC_WIDTH			0x003c
@@ -97,11 +84,14 @@ index ac6620e..e14edc2 100644
 +#define DISP_REG_DSC_PPS0			0x0080
 +#define DISP_REG_DSC_SHADOW_MT6878		0x0228
 +#define DSC_FORCE_COMMIT			BIT(0)
++#define DISP_REG_DSC_VERSION_MT6878		0x0200
++#define DSC_VERSION_MASK			GENMASK(6, 5)
++#define DSC_VERSION_1_1			BIT(5)
 +#define DSC_BYPASS_SHADOW			BIT(1)
  
  #define DISP_REG_OD_EN				0x0000
  #define DISP_REG_OD_CFG				0x0020
-@@ -64,6 +82,7 @@ struct mtk_ddp_comp_dev {
+@@ -64,6 +86,7 @@ struct mtk_ddp_comp_dev {
  	struct clk *clk;
  	void __iomem *regs;
  	struct cmdq_client_reg cmdq_reg;
@@ -109,7 +99,7 @@ index ac6620e..e14edc2 100644
  };
  
  void mtk_ddp_write(struct cmdq_pkt *cmdq_pkt, unsigned int value,
-@@ -193,6 +212,9 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
+@@ -193,6 +216,9 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
  {
  	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
  
@@ -119,7 +109,7 @@ index ac6620e..e14edc2 100644
  	/* dsc bypass mode */
  	mtk_ddp_write_mask(cmdq_pkt, DSC_BYPASS, &priv->cmdq_reg, priv->regs,
  			   DISP_REG_DSC_CON, DSC_BYPASS);
-@@ -202,10 +224,142 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
+@@ -202,10 +228,148 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
  			   DISP_REG_DSC_CON, DSC_DUAL_INOUT);
  }
  
@@ -150,6 +140,8 @@ index ac6620e..e14edc2 100644
 +	pad_num = DIV_ROUND_UP(chunk_size * dsc->slice_count, 3) * 3 -
 +		  chunk_size * dsc->slice_count;
 +
++	mtk_ddp_write(cmdq_pkt, 0, &priv->cmdq_reg, priv->regs,
++		      DISP_REG_DSC_SPR);
 +	mtk_ddp_write(cmdq_pkt, 0x800002d9, &priv->cmdq_reg, priv->regs,
 +		      DISP_REG_DSC_OBUF);
 +	mtk_ddp_write(cmdq_pkt, dsc->pic_width << 16 | dsc->slice_width,
@@ -176,7 +168,7 @@ index ac6620e..e14edc2 100644
 +	mtk_ddp_write(cmdq_pkt, chunk_size * dsc->slice_height,
 +		      &priv->cmdq_reg, priv->regs, DISP_REG_DSC_BUF_SIZE);
 +	mtk_ddp_write(cmdq_pkt,
-+		      DSC_PARAM_LOAD_MODE | (dsc->slice_count > 1),
++		      dsc->slice_count > 1,
 +		      &priv->cmdq_reg,
 +		      priv->regs, DISP_REG_DSC_MODE);
 +	mtk_ddp_write(cmdq_pkt, 0x22, &priv->cmdq_reg, priv->regs,
@@ -185,6 +177,10 @@ index ac6620e..e14edc2 100644
 +		      DISP_REG_DSC_PAD);
 +	mtk_ddp_write_mask(cmdq_pkt, DSC_CKSM_CAL_EN, &priv->cmdq_reg,
 +			   priv->regs, DISP_REG_DSC_DBG_CON, DSC_CKSM_CAL_EN);
++
++	mtk_ddp_write_mask(cmdq_pkt, DSC_VERSION_1_1, &priv->cmdq_reg,
++			   priv->regs, DISP_REG_DSC_VERSION_MT6878,
++			   DSC_VERSION_MASK);
 +
 +	reg_val = (dsc->line_buf_depth & 0xf) |
 +		  (dsc->bits_per_component << 4) |
@@ -224,7 +220,7 @@ index ac6620e..e14edc2 100644
 +
 +		reg_val = 0;
 +		for (j = 0; j < 4 && i + j < DSC_NUM_BUF_RANGES - 1; j++)
-+			reg_val |= (dsc->rc_buf_thresh[i + j] >> 6) << (j * 8);
++			reg_val |= dsc->rc_buf_thresh[i + j] << (j * 8);
 +		mtk_ddp_write(cmdq_pkt, reg_val, &priv->cmdq_reg, priv->regs,
 +			      DISP_REG_DSC_PPS0 + 0x20 + i);
 +	}
@@ -262,7 +258,7 @@ index ac6620e..e14edc2 100644
  	/* write with mask to reserve the value set in mtk_dsc_config */
  	mtk_ddp_write_mask(NULL, DSC_EN, &priv->cmdq_reg, priv->regs, DISP_REG_DSC_CON, DSC_EN);
  }
-@@ -312,6 +464,7 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
+@@ -312,6 +476,7 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
  	.clk_enable = mtk_ddp_clk_enable,
  	.clk_disable = mtk_ddp_clk_disable,
  	.config = mtk_dsc_config,
@@ -341,37 +337,3 @@ index 31ff292..9549aba 100644
  	{ .compatible = "mediatek,mt8167-disp-gamma",
  	  .data = (void *)MTK_DISP_GAMMA, },
  	{ .compatible = "mediatek,mt8173-disp-gamma",
-diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
-index 0e2bcd5..4bb1ec2 100644
---- a/drivers/gpu/drm/mediatek/mtk_dsi.c
-+++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
-@@ -223,6 +223,7 @@ struct mtk_dsi {
- 	u32 irq_data;
- 	wait_queue_head_t irq_wait_queue;
- 	const struct mtk_dsi_driver_data *driver_data;
-+	const struct drm_dsc_config *dsc;
- };
- 
- static inline struct mtk_dsi *bridge_to_dsi(struct drm_bridge *b)
-@@ -990,6 +991,7 @@ static int mtk_dsi_host_attach(struct mipi_dsi_host *host,
- 	dsi->lanes = device->lanes;
- 	dsi->format = device->format;
- 	dsi->mode_flags = device->mode_flags;
-+	dsi->dsc = device->dsc;
- 	dsi->next_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 1, 0);
- 	if (IS_ERR(dsi->next_bridge)) {
- 		ret = PTR_ERR(dsi->next_bridge);
-@@ -1020,6 +1022,13 @@ static int mtk_dsi_host_attach(struct mipi_dsi_host *host,
- 	return 0;
- }
- 
-+const struct drm_dsc_config *mtk_dsi_get_dsc_config(struct device *dev)
-+{
-+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
-+
-+	return dsi->dsc;
-+}
-+
- static int mtk_dsi_host_detach(struct mipi_dsi_host *host,
- 			       struct mipi_dsi_device *device)
- {

@@ -95,7 +95,9 @@ jobs:
         run: ./scripts/validate-pmaports-overlay.sh
       - name: Validate isolated kernel object inputs
         run: |
-          git fetch --no-tags --depth=1 origin cbb777d415b564c1e40598740288c0c9d953e745
+          git fetch --no-tags --depth=1 origin \
+            cbb777d415b564c1e40598740288c0c9d953e745 \
+            0f2b9b3e3eb894a15ef7fedb2266dd59f5726e04
           python3 ci/test-kernel-object-smoke.py
           python3 -B ci/test-native-camera-link.py
           python3 -B ci/test-native-camera-stream-smoke.py
