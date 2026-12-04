@@ -31,7 +31,8 @@ cd "$dest/testing/iio-sensor-proxy-tetris"
 abuild-keygen -a -n
 cp /root/.config/abuild/*.pub /etc/apk/keys/
 REPODEST="$dest/packages" abuild -F -d
-cp "$dest/packages/testing/aarch64/iio-sensor-proxy-tetris-3.9-r2.apk" "$dest/artifact/"
+apk=$(abuild -F listpkg)
+cp "$dest/packages/testing/aarch64/$apk" "$dest/artifact/"
 cd "$dest/artifact"
 sha256sum iio-sensor-proxy monitor-sensor ./*.apk ./*.conf ./*.rules ./*.service > SHA256SUMS
 printf '%s\n' "${GITHUB_SHA:?CI source commit required}" > source-commit
