@@ -1,6 +1,6 @@
 Subject: [PATCH] mt6878: consolidate Tetris modem support
 
-Add modem power and preflight providers without enabling the runtime modem.
+Add modem power, infrastructure clocks and preflight without enabling the modem.
 ---
 
 diff --git a/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml b/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml
@@ -88,6 +88,129 @@ index 0000000..ec4eeae
 +&md_preflight {
 +	status = "okay";
 +};
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+index 62eed42..9645d36 100644
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -391,6 +391,13 @@ config COMMON_CLK_MT6878_CAM
+ 	  camera power domains. Hardware remains idle without a device-tree node
+ 	  and consumer drivers.
+ 
++config COMMON_CLK_MT6878_INFRA_AO
++	tristate "Clock driver for MediaTek MT6878 infrastructure AO"
++	depends on COMMON_CLK_MT6878
++	help
++	  This driver supports the infrastructure AO clock gates on MediaTek
++	  MT6878, including those used by the CCIF and DPMAIF modem interfaces.
++
+ config COMMON_CLK_MT7622
+ 	tristate "Clock driver for MediaTek MT7622"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+index 2241296..339eee5 100644
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -37,6 +37,7 @@ obj-$(CONFIG_COMMON_CLK_MT6797_VENCSYS) += clk-mt6797-venc.o
+ obj-$(CONFIG_COMMON_CLK_MT6878) += clk-mt6878-apmixedsys.o clk-mt6878-mfg.o clk-mt6878-topckgen.o clk-mt6878-vlp.o clk-mt6878-peri_ao.o clk-mt6878-ufs_ao.o clk-mt6878-ufs_pdn.o clk-mt6878-imp_iic_wrap.o clk-mt6878-audio.o clk-mt6878-mmsys.o
+ obj-$(CONFIG_COMMON_CLK_MT2701) += clk-mt2701.o
+ obj-$(CONFIG_COMMON_CLK_MT6878_CAM) += clk-mt6878-cam.o
++obj-$(CONFIG_COMMON_CLK_MT6878_INFRA_AO) += clk-mt6878-infra-ao.o
+ obj-$(CONFIG_COMMON_CLK_MT2701_AUDSYS) += clk-mt2701-aud.o
+ obj-$(CONFIG_COMMON_CLK_MT2701_BDPSYS) += clk-mt2701-bdp.o
+ obj-$(CONFIG_COMMON_CLK_MT2701_ETHSYS) += clk-mt2701-eth.o
+diff --git a/drivers/clk/mediatek/clk-mt6878-infra-ao.c b/drivers/clk/mediatek/clk-mt6878-infra-ao.c
+new file mode 100644
+index 0000000..af8f142
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt6878-infra-ao.c
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2023 MediaTek Inc.
++ * Author: Chuan-wen Chen <chuan-wen.chen@mediatek.com>
++ */
++
++#include <dt-bindings/clock/mediatek,mt6878-clock.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++static const struct mtk_gate_regs ifrao0_cg_regs = {
++	.set_ofs = 0x80,
++	.clr_ofs = 0x84,
++	.sta_ofs = 0x90,
++};
++
++static const struct mtk_gate_regs ifrao1_cg_regs = {
++	.set_ofs = 0x88,
++	.clr_ofs = 0x8c,
++	.sta_ofs = 0x94,
++};
++
++static const struct mtk_gate_regs ifrao2_cg_regs = {
++	.set_ofs = 0xa4,
++	.clr_ofs = 0xa8,
++	.sta_ofs = 0xac,
++};
++
++static const struct mtk_gate_regs ifrao3_cg_regs = {
++	.set_ofs = 0xc0,
++	.clr_ofs = 0xc4,
++	.sta_ofs = 0xc8,
++};
++
++static const struct mtk_gate_regs ifrao4_cg_regs = {
++	.set_ofs = 0xe0,
++	.clr_ofs = 0xe4,
++	.sta_ofs = 0xe8,
++};
++
++#define GATE_IFRAO(_bank, _id, _name, _parent, _shift) \
++	GATE_MTK(_id, _name, _parent, &ifrao##_bank##_cg_regs, \
++		 _shift, &mtk_clk_gate_ops_setclr)
++
++static const struct mtk_gate ifrao_clks[] = {
++	GATE_IFRAO(0, CLK_IFRAO_CQ_DMA_FPC, "ifrao_dma", "f26m_ck", 28),
++	GATE_IFRAO(1, CLK_IFRAO_CCIF1_AP, "ifrao_ccif1_ap", "axi_ck", 12),
++	GATE_IFRAO(1, CLK_IFRAO_CCIF1_MD, "ifrao_ccif1_md", "axi_ck", 13),
++	GATE_IFRAO(1, CLK_IFRAO_CCIF_AP, "ifrao_ccif_ap", "axi_ck", 23),
++	GATE_IFRAO(1, CLK_IFRAO_CCIF_MD, "ifrao_ccif_md", "axi_ck", 26),
++	GATE_IFRAO(2, CLK_IFRAO_CLDMA_BCLK, "ifrao_cldmabclk", "axi_ck", 3),
++	GATE_IFRAO(2, CLK_IFRAO_CQ_DMA, "ifrao_cq_dma", "axi_ck", 27),
++	GATE_IFRAO(3, CLK_IFRAO_CCIF5_MD, "ifrao_ccif5_md", "axi_ck", 10),
++	GATE_IFRAO(3, CLK_IFRAO_CCIF2_AP, "ifrao_ccif2_ap", "axi_ck", 16),
++	GATE_IFRAO(3, CLK_IFRAO_CCIF2_MD, "ifrao_ccif2_md", "axi_ck", 17),
++	GATE_IFRAO(3, CLK_IFRAO_DPMAIF_MAIN, "ifrao_dpmaif_main", "dpmaif_main_ck", 26),
++	GATE_IFRAO(3, CLK_IFRAO_CCIF4_MD, "ifrao_ccif4_md", "axi_ck", 29),
++	GATE_IFRAO(4, CLK_IFRAO_RG_MMW_DPMAIF26M, "ifrao_dpmaif_26m", "f26m_ck", 17),
++};
++
++static const struct mtk_clk_desc ifrao_desc = {
++	.clks = ifrao_clks,
++	.num_clks = ARRAY_SIZE(ifrao_clks),
++};
++
++static const struct of_device_id of_match_clk_mt6878_infra_ao[] = {
++	{ .compatible = "mediatek,mt6878-infracfg-ao", .data = &ifrao_desc },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt6878_infra_ao);
++
++static struct platform_driver clk_mt6878_infra_ao_driver = {
++	.probe = mtk_clk_simple_probe,
++	.remove = mtk_clk_simple_remove,
++	.driver = {
++		.name = "clk-mt6878-infra-ao",
++		.of_match_table = of_match_clk_mt6878_infra_ao,
++	},
++};
++module_platform_driver(clk_mt6878_infra_ao_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6878 infrastructure AO clocks");
++MODULE_LICENSE("GPL");
 diff --git a/drivers/pmdomain/mediatek/mt6878-modem-pm.h b/drivers/pmdomain/mediatek/mt6878-modem-pm.h
 new file mode 100644
 index 0000000..dec5774

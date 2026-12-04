@@ -34,9 +34,9 @@ five B4.1 SET/CLR/STA banks, including all six CCIF and three DPMAIF handles.
 Vendor parent names are mapped by clock ID/divider to the real native factors,
 not copied as orphan `top_` aliases. Source checks, isolated ARM64 compilation,
 strict real-ABI linkage and one live registration on r182 pass; exact artifacts
-and limits are in PORT_SUMMARY. Shipping config/DT are unchanged. The new
-temporary CCF module is retained on this boot without clock enables; cold
-initialization and OF consumer references still require integration. Registering
+and limits are in PORT_SUMMARY. The Linux 7.2 modem patch includes the same
+provider for compile-only checks. Shipping DT and coldplug are unchanged;
+OF consumer references still require integration. Registering
 a CCF provider is not a hardware-free operation, nor does it close the modem
 genpd, secure handoff, IRQ/DMA or userspace control boundaries.
 

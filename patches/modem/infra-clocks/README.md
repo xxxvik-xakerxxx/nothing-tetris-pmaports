@@ -37,10 +37,10 @@ One guarded registration on r182 boot19e13ae5 at uptime12495.39-12498.74s bound
 the actual existing IFR device. All thirteen parents resolved and every kernel
 prepare/enable count remained zero; none was requested. Kernel journals before
 and after are identical, and USB/SSH/sensor services stayed healthy. The module
-is retained until reboot, not selected in APKBUILD/Kconfig/DT or installed for
-autoload. The existing node has no #clock-cells, so this does not establish OF
-consumer lookup or automatic cold initialization. No gate switch or modem start
-was tested. Provider registration can read gate
+was loaded manually and retained until reboot. The Linux 7.2 modem patch
+includes the provider for compile-only checks. The shipping node has no
+`#clock-cells`, so OF consumer lookup and cold initialization remain untested.
+No gate switch or modem start was tested. Provider registration can read gate
 state; consumer enable/disable and CCF unused-clock cleanup can write hardware.
 Before installation, verify the existing IFR regmap ownership, controlled
 registration, all parent/consumer references and the quiescent modem handoff.
