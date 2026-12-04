@@ -27,57 +27,44 @@ grep -Fq '03-usb-stable-mac-testlib.sh' \
 connmods_b41=e96f60dc081ae3525ef43d4bcf0ee5ee97e53835
 devmods_b41=ee2be53cb75670b548948636a0db1d1ff112bf12
 
-validate_sums() {
+validate_sums() (
 	pkgdir=$1
-	awk '
-		BEGIN { in_sums = 0 }
-		/^sha512sums="/ { in_sums = 1; next }
-		in_sums && /^"$/ { exit }
-		in_sums && NF >= 2 { print $1 "  " $2 }
-	' "$pkgdir/APKBUILD" |
-	while read -r expected file; do
-		case "$file" in
-			http://*|https://*|*::*|*.tar|*.tar.*)
-				continue
-				;;
-		esac
+	arch=aarch64
+	srcdir=$pkgdir . "$pkgdir/APKBUILD"
+	set -f
+	set -- $sha512sums
 
-		if [ ! -f "$pkgdir/$file" ]; then
-			echo "missing source: $pkgdir/$file" >&2
+	for uri in $source; do
+		case "$uri" in
+			*::*) name=${uri%%::*} ;;
+			*) name=${uri##*/} ;;
+		esac
+		if [ "${2-}" != "$name" ]; then
+			echo "$pkgdir/APKBUILD: expected the checksum for $name, found ${2:-none}" >&2
 			return 1
 		fi
+		expected=$1
+		shift 2
 
-		actual=$(sha512sum "$pkgdir/$file" | awk '{ print $1 }')
+		case "$uri" in
+			http://*|https://*|*::*) continue ;;
+		esac
+		file=$pkgdir/$uri
+
+		actual=$(sha512sum "$file") || return
+		actual=${actual%% *}
 		if [ "$actual" != "$expected" ]; then
-			echo "checksum mismatch: $pkgdir/$file" >&2
+			echo "checksum mismatch: $file" >&2
 			echo "expected: $expected" >&2
 			echo "actual:   $actual" >&2
 			return 1
 		fi
 	done
-}
-
-validate_source_files() {
-	pkgdir=$1
-	awk '
-		BEGIN { in_source = 0 }
-		/^source="/ { in_source = 1; next }
-		in_source && /^"$/ { exit }
-		in_source && NF >= 1 { print $1 }
-	' "$pkgdir/APKBUILD" |
-	while read -r source; do
-		case "$source" in
-			http://*|https://*|*::*|\$*)
-				continue
-				;;
-		esac
-
-		if [ ! -f "$pkgdir/$source" ]; then
-			echo "missing source entry: $pkgdir/$source" >&2
-			return 1
-		fi
-	done
-}
+	if [ "$#" -ne 0 ]; then
+		echo "$pkgdir/APKBUILD: unexpected checksum data after the last source" >&2
+		return 1
+	fi
+)
 
 validate_vendor_baseline() {
 	if ! grep -Fq "_connmods_commit=\"$connmods_b41\"" "$kernel_apkbuild"; then
@@ -1199,9 +1186,6 @@ validate_live_gate_scripts() {
 validate_sums "$kernel_pkg"
 validate_sums "$device_pkg"
 validate_sums "$firmware_pkg"
-validate_source_files "$kernel_pkg"
-validate_source_files "$device_pkg"
-validate_source_files "$firmware_pkg"
 validate_vendor_baseline
 validate_connectivity_boot
 validate_power_and_audio_config
