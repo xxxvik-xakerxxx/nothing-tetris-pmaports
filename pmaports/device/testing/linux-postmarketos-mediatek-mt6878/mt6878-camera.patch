@@ -1048,7 +1048,7 @@ index 0000000..ba6165a
 +#endif
 diff --git a/drivers/media/i2c/imx882-tetris-stream.c b/drivers/media/i2c/imx882-tetris-stream.c
 new file mode 100644
-index 0000000..61435c5
+index 0000000..cc390b0
 --- /dev/null
 +++ b/drivers/media/i2c/imx882-tetris-stream.c
 @@ -0,0 +1,923 @@
@@ -1671,24 +1671,24 @@ index 0000000..61435c5
 +
 +static int imx882_stop(struct imx882_camera *camera)
 +{
-+	int ret = 0, cleanup;
++	int ret;
 +
 +	if (camera->power.first_error)
 +		return imx882_camera_fault(camera, camera->power.first_error);
 +	if (camera->streaming) {
 +		ret = imx882_write(camera, 0x0100, 0);
 +		if (ret)
-+			imx882_camera_fault(camera, ret);
++			dev_warn(&camera->client->dev, "stream-off write failed: %d\n", ret);
 +	}
-+	cleanup = imx882_power_off(&camera->power, &camera->enabled_supplies,
-+				 &camera->clock_enabled);
-+	if (cleanup)
-+		return imx882_camera_fault(camera, cleanup);
-+	/* Reset containment and successful reference releases permit a fresh start. */
++	ret = imx882_power_off(&camera->power, &camera->enabled_supplies,
++			      &camera->clock_enabled);
++	if (ret)
++		return imx882_camera_fault(camera, ret);
++	/* A checked reset and power-down stop streaming even if the write failed. */
 +	camera->streaming = false;
 +	camera->faulted = false;
 +	camera->first_error = 0;
-+	return ret;
++	return 0;
 +}
 +
 +static int imx882_stream_locked(struct v4l2_subdev *sd, int enable)
