@@ -19,21 +19,19 @@ def main():
         ["git", "-C", str(args.tree), "show", f"{COMMIT}:{SOURCE}"], text=True)
     patch = (Path(__file__).resolve().parents[1] /
              "pmaports/device/testing/linux-postmarketos-mediatek-mt6878/"
-             "1005-vendor-gnss-propagate-clock-read-error.patch.vendor")
+             "mt6878-vendor-gnss.patch.vendor")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         source = root / SOURCE
         source.parent.mkdir(parents=True)
         source.write_text(original)
-        result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch)],
-                                cwd=root, check=True, capture_output=True, text=True)
-        if "offset" in result.stdout or "fuzz" in result.stdout:
-            raise ValueError(result.stdout)
+        subprocess.run(["git", "apply", "--include=" + SOURCE, str(patch)],
+                       cwd=root, check=True)
         fixed = source.read_text()
         start = fixed.index(SIGNATURE)
         callback = fixed[start:fixed.index("\n}", start) + 2]
         if args.apply_only:
-            print("GNSS clock patch applies without offset/fuzz; no compilation performed")
+            print("Packaged GNSS clock patch applied; no compilation performed")
             return
         harness = r'''
 #include <assert.h>

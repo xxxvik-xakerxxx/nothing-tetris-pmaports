@@ -1,5 +1,27 @@
+Subject: [PATCH] mt6878: Port MT6878 ASoC and the MT6685 clock and calibration suppliers.
+---
+
+diff --git a/drivers/mfd/mt6685-audclk.c b/drivers/mfd/mt6685-audclk.c
+index 2d54008..b8a5a0c 100644
+--- a/drivers/mfd/mt6685-audclk.c
++++ b/drivers/mfd/mt6685-audclk.c
+@@ -80,6 +80,14 @@ static int mt6685_audclk_probe(struct platform_device *pdev)
+ 
+ 	mutex_init(&clk->lock);
+ 	clk->dev = &pdev->dev;
++
++	/*
++	 * LK leaves BBCK5 controlled by EN_BB on Tetris. Linux owns the
++	 * audio clock after probe, so put it in register mode before the
++	 * MT6369 codec starts balancing playback and capture clock users.
++	 */
++	mt6685_set_dcxo_mode(0);
++	mt6685_set_dcxo(false);
+ 	dev_info(&pdev->dev, "%s done\n", __func__);
+ 	return 0;
+ }
 diff --git a/sound/soc/codecs/mt6369.c b/sound/soc/codecs/mt6369.c
-index 526c710..2b69e7d 100644
+index baaa346..2b69e7d 100644
 --- a/sound/soc/codecs/mt6369.c
 +++ b/sound/soc/codecs/mt6369.c
 @@ -35,10 +35,10 @@
@@ -42,6 +64,53 @@ index 526c710..2b69e7d 100644
  				       char *buf, loff_t offset, size_t size)
  {
  	size_t read_size, ceil_size, page_mask;
+@@ -7465,30 +7465,30 @@ static int mt6369_parse_dt(struct mt6369_priv *priv)
+ 
+ 	ret = PTR_ERR_OR_ZERO(priv->hpofs_cal_auxadc);
+ 	if (ret) {
+-		if (ret != -EPROBE_DEFER)/* EPROBE_DEFER:517 */
+-			dev_err(dev,
+-				"%s() Get pmic_hpofs_cal iio ch failed (%d)\n",
+-				__func__, ret);
+-		else
+-			dev_err(dev,
+-				"%s() Get pmic_hpofs_cal iio ch failed (%d), will retry ...\n",
+-				__func__, ret);
+-
++		if (ret == -EPROBE_DEFER)
++			return ret;
++#if IS_ENABLED(CONFIG_MEDIATEK_SPMI_PMIC_ADC)
+ 		return ret;
++#else
++		dev_warn(dev,
++			 "%s() pmic_hpofs_cal unavailable (%d), calibration disabled\n",
++			 __func__, ret);
++#endif
+ 	}
+ 
+ 	/* get pmic efuse handler */
+ 	priv->hp_efuse = devm_nvmem_device_get(dev, "pmic-hp-efuse");
+ 	ret = PTR_ERR_OR_ZERO(priv->hp_efuse);
+ 	if (ret) {
+-		if (ret != -EPROBE_DEFER)
+-			dev_err(dev, "%s() Get efuse failed (%d)\n",
+-				__func__, ret);
+-		else
+-			dev_err(dev, "%s() Get efuse failed (%d), will retry ...\n",
+-				__func__, ret);
+-
++		if (ret == -EPROBE_DEFER)
++			return ret;
++#if IS_ENABLED(CONFIG_MT635X_EFUSE)
+ 		return ret;
++#else
++		dev_warn(dev,
++			 "%s() pmic-hp-efuse unavailable (%d), calibration disabled\n",
++			 __func__, ret);
++#endif
+ 	}
+ 
+ 	if (!bypass_vant18) {
 diff --git a/sound/soc/mediatek/common/mtk-afe-fe-dai.c b/sound/soc/mediatek/common/mtk-afe-fe-dai.c
 index 5c1e496..33372e1 100644
 --- a/sound/soc/mediatek/common/mtk-afe-fe-dai.c
@@ -267,7 +336,7 @@ index 8f82be3..ed49b38 100644
  MODULE_LICENSE("GPL v2");
  
 diff --git a/sound/soc/mediatek/common/mtk-sp-spk-amp.c b/sound/soc/mediatek/common/mtk-sp-spk-amp.c
-index a78e0a5..b3d2df9 100644
+index a78e0a5..eac9283 100644
 --- a/sound/soc/mediatek/common/mtk-sp-spk-amp.c
 +++ b/sound/soc/mediatek/common/mtk-sp-spk-amp.c
 @@ -91,9 +91,9 @@ static struct mtk_spk_i2c_ctrl mtk_spk_list[MTK_SPK_TYPE_NUM] = {
@@ -282,7 +351,21 @@ index a78e0a5..b3d2df9 100644
  	int i, ret = 0;
  
  	dev_info(&client->dev, "%s()\n", __func__);
-@@ -345,7 +345,11 @@ EXPORT_SYMBOL(mtk_spk_update_info);
+@@ -201,7 +201,12 @@ int mtk_spk_update_info(struct snd_soc_card *card,
+ 	unsigned int i2s_set[2];
+ 	unsigned int is_ipm2p0;
+ 
+-	if (mtk_spk_type == MTK_SPK_NOT_SMARTPA)
++	/*
++	 * Standard ASoC codecs do not call the legacy SmartPA type setter.
++	 * An explicit DT I2S route is sufficient to select the speaker links.
++	 */
++	if (mtk_spk_type == MTK_SPK_NOT_SMARTPA &&
++	    !of_property_present(pdev->dev.of_node, "mediatek,spk-i2s"))
+ 		goto BYPASS_UPDATE;
+ 
+ 	/* get hw IPM version */
+@@ -345,7 +350,11 @@ EXPORT_SYMBOL(mtk_spk_update_info);
  
  int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size)
  {
@@ -295,7 +378,7 @@ index a78e0a5..b3d2df9 100644
  	struct ipi_msg_t ipi_msg;
  
  #if IS_ENABLED(CONFIG_SND_SOC_MTK_AUDIO_DSP)
-@@ -365,6 +369,7 @@ int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size)
+@@ -365,6 +374,7 @@ int mtk_spk_send_ipi_buf_to_dsp(void *data_buffer, uint32_t data_size)
  						   mtk_spk_type,
  						   data_buffer, data_size);
  	}
@@ -303,7 +386,7 @@ index a78e0a5..b3d2df9 100644
  	return result;
  }
  EXPORT_SYMBOL(mtk_spk_send_ipi_buf_to_dsp);
-@@ -373,7 +378,11 @@ int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,
+@@ -373,7 +383,11 @@ int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,
  				  int16_t size,
  				  uint32_t *buf_len)
  {
@@ -316,7 +399,7 @@ index a78e0a5..b3d2df9 100644
  	struct ipi_msg_t ipi_msg;
  
  
-@@ -394,6 +403,7 @@ int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,
+@@ -394,6 +408,7 @@ int mtk_spk_recv_ipi_buf_from_dsp(int8_t *buffer,
  						     mtk_spk_type,
  						     buffer, size, buf_len);
  	}
@@ -339,6 +422,74 @@ index 50a6444..c77d78a 100644
  //#define SKIP_SB
  #ifdef SKIP_SB
  /* define SKIP_SB to skip all feature */
+diff --git a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
+index 7e43062..3da51d7 100644
+--- a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
++++ b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
+@@ -20,6 +20,8 @@ struct audio_gpio_attr {
+ };
+ 
+ static struct audio_gpio_attr aud_gpios[MT6878_AFE_GPIO_GPIO_NUM] = {
++	[MT6878_AFE_GPIO_CLK_MOSI_OFF] = {"aud-clk-mosi-off", false, NULL},
++	[MT6878_AFE_GPIO_CLK_MOSI_ON] = {"aud-clk-mosi-on", false, NULL},
+ 	[MT6878_AFE_GPIO_DAT_MISO0_OFF] = {"aud-dat-miso0-off", false, NULL},
+ 	[MT6878_AFE_GPIO_DAT_MISO0_ON] = {"aud-dat-miso0-on", false, NULL},
+ 	[MT6878_AFE_GPIO_DAT_MISO1_OFF] = {"aud-dat-miso1-off", false, NULL},
+@@ -46,6 +48,9 @@ static struct audio_gpio_attr aud_gpios[MT6878_AFE_GPIO_GPIO_NUM] = {
+ 
+ static DEFINE_MUTEX(gpio_request_mutex);
+ 
++static int mt6878_afe_gpio_select(struct mtk_base_afe *afe,
++				  enum mt6878_afe_gpio type);
++
+ int mt6878_afe_gpio_init(struct mtk_base_afe *afe)
+ {
+ 	int ret;
+@@ -79,6 +84,14 @@ int mt6878_afe_gpio_init(struct mtk_base_afe *afe)
+ 			aud_gpios[i].gpio_prepare = true;
+ 	}
+ 
++	/*
++	 * MTKAIF shares one always-muxed clock pin between playback and
++	 * capture. LK does not leave GPIO164 in AUD_CLK_MOSI mode on Tetris.
++	 */
++	ret = mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_CLK_MOSI_ON);
++	if (ret)
++		return ret;
++
+ 	/* gpio status init */
+ 	mt6878_afe_gpio_request(afe, false, MT6878_DAI_ADDA, 0);
+ 	mt6878_afe_gpio_request(afe, false, MT6878_DAI_ADDA, 1);
+@@ -178,13 +191,11 @@ int mt6878_afe_gpio_request(struct mtk_base_afe *afe, bool enable,
+ 		break;
+ 	case MT6878_DAI_I2S_IN4:
+ 	case MT6878_DAI_I2S_OUT4:
+-		if (enable) {
++		/* The composite I2SIN4 state owns BCK, LRCK and both data pins. */
++		if (enable)
+ 			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SIN4_ON);
+-			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SOUT4_ON);
+-		} else {
++		else
+ 			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SIN4_OFF);
+-			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SOUT4_OFF);
+-		}
+ 		break;
+ 	case MT6878_DAI_VOW:
+ 		if (enable) {
+diff --git a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.h b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.h
+index 4bc3f47..1cfa087 100644
+--- a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.h
++++ b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.h
+@@ -10,6 +10,8 @@
+ #define _MT6878_AFE_GPIO_H_
+ 
+ enum mt6878_afe_gpio {
++	MT6878_AFE_GPIO_CLK_MOSI_OFF,
++	MT6878_AFE_GPIO_CLK_MOSI_ON,
+ 	MT6878_AFE_GPIO_DAT_MISO0_OFF,
+ 	MT6878_AFE_GPIO_DAT_MISO0_ON,
+ 	MT6878_AFE_GPIO_DAT_MISO1_OFF,
 diff --git a/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c b/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c
 index 9289296..3c88c07 100644
 --- a/sound/soc/mediatek/mt6878/mt6878-afe-pcm.c
@@ -387,7 +538,7 @@ index 9289296..3c88c07 100644
  	int id = cpu_dai->id;
  	unsigned int rate_reg = 0;
  	int cm = 0;
-@@ -4675,7 +4676,7 @@ static int mt6878_afe_runtime_resume(struct device *dev)
+@@ -4675,7 +4676,7 @@ skip_regmap:
  
  static int mt6878_afe_pcm_copy(struct snd_pcm_substream *substream,
  			       int channel, unsigned long hwoff,
@@ -441,7 +592,7 @@ index 9289296..3c88c07 100644
  };
  
  static ssize_t mt6878_debug_read_reg(char *buffer, int size, struct mtk_base_afe *afe)
-@@ -10277,7 +10278,7 @@ static int mt6878_afe_pcm_dev_probe(struct platform_device *pdev)
+@@ -10277,7 +10278,7 @@ err_pm_disable:
  	return ret;
  }
  
@@ -493,7 +644,7 @@ index c5b8371..18a1b7c 100644
  }
 -
 diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
-index b50a756..190c0ae 100644
+index b50a756..4cf02f4 100644
 --- a/sound/soc/mediatek/mt6878/mt6878-mt6369.c
 +++ b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
 @@ -294,7 +294,7 @@ static int mt6878_mt6369_i2s_hw_params(struct snd_pcm_substream *substream,
@@ -1180,32 +1331,7 @@ index b50a756..190c0ae 100644
  		.ignore_suspend = 1,
  		SND_SOC_DAILINK_REG(hostless_src_aaudio),
  	},
-@@ -1998,4 +1942,3 @@ MODULE_DESCRIPTION("MT6878 mt6369 ALSA SoC machine driver");
- MODULE_AUTHOR("Shane Chien <shane.chien@mediatek.com>");
- MODULE_LICENSE("GPL");
- MODULE_ALIAS("mt6878 mt6369 soc card");
--
-diff --git a/sound/soc/mediatek/common/mtk-sp-spk-amp.c b/sound/soc/mediatek/common/mtk-sp-spk-amp.c
---- a/sound/soc/mediatek/common/mtk-sp-spk-amp.c
-+++ b/sound/soc/mediatek/common/mtk-sp-spk-amp.c
-@@ -201,7 +201,12 @@ int mtk_spk_update_info(struct snd_soc_card *card,
- 	unsigned int i2s_set[2];
- 	unsigned int is_ipm2p0;
- 
--	if (mtk_spk_type == MTK_SPK_NOT_SMARTPA)
-+	/*
-+	 * Standard ASoC codecs do not call the legacy SmartPA type setter.
-+	 * An explicit DT I2S route is sufficient to select the speaker links.
-+	 */
-+	if (mtk_spk_type == MTK_SPK_NOT_SMARTPA &&
-+	    !of_property_present(pdev->dev.of_node, "mediatek,spk-i2s"))
- 		goto BYPASS_UPDATE;
- 
- 	/* get hw IPM version */
-diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
---- a/sound/soc/mediatek/mt6878/mt6878-mt6369.c
-+++ b/sound/soc/mediatek/mt6878/mt6878-mt6369.c
-@@ -1820,7 +1820,7 @@
+@@ -1876,7 +1820,7 @@ static int mt6878_mt6369_bypass_primary_codec(struct platform_device *pdev)
  static int mt6878_mt6369_dev_probe(struct platform_device *pdev)
  {
  	struct snd_soc_card *card = &mt6878_mt6369_soc_card;
@@ -1214,22 +1340,22 @@ diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt68
  	int ret, i;
  	struct snd_soc_dai_link *dai_link;
  #if IS_ENABLED(CONFIG_MTK_BATTERY_PERCENT_THROTTLING)
-@@ -1842,6 +1842,14 @@
- 					 "mediatek,platform", 0);
- 	if (!platform_node) {
- 		dev_info(&pdev->dev, "Property 'platform' missing or invalid\n");
-+		return -EINVAL;
-+	}
-+
+@@ -1901,6 +1845,14 @@ static int mt6878_mt6369_dev_probe(struct platform_device *pdev)
+ 		return -EINVAL;
+ 	}
+ 
 +	codec_node = of_parse_phandle(pdev->dev.of_node,
 +				      "mediatek,codec", 0);
 +	if (!codec_node) {
 +		dev_info(&pdev->dev,
 +			 "Property 'codec' missing or invalid\n");
- 		return -EINVAL;
- 	}
- 
-@@ -1858,21 +1866,28 @@
++		return -EINVAL;
++	}
++
+ 	/* get speaker codec node */
+ 	spk_node = of_get_child_by_name(pdev->dev.of_node,
+ 					"mediatek,speaker-codec");
+@@ -1914,21 +1866,28 @@ static int mt6878_mt6369_dev_probe(struct platform_device *pdev)
  		if (!dai_link->platforms->name)
  			dai_link->platforms->of_node = platform_node;
  
@@ -1260,7 +1386,7 @@ diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt68
  			}
  		}
  	}
-@@ -1917,20 +1917,16 @@ static const struct of_device_id mt6878_mt6369_dt_match[] = {
+@@ -1973,20 +1932,16 @@ static const struct of_device_id mt6878_mt6369_dt_match[] = {
  	{.compatible = "mediatek,mt6878-mt6369-sound",},
  	{}
  };
@@ -1283,23 +1409,8 @@ diff --git a/sound/soc/mediatek/mt6878/mt6878-mt6369.c b/sound/soc/mediatek/mt68
  	},
  	.probe = mt6878_mt6369_dev_probe,
  };
-diff --git a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
---- a/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
-+++ b/sound/soc/mediatek/mt6878/mt6878-afe-gpio.c
-@@ -178,13 +178,11 @@ int mt6878_afe_gpio_request(struct mtk_base_afe *afe, bool enable,
- 		break;
- 	case MT6878_DAI_I2S_IN4:
- 	case MT6878_DAI_I2S_OUT4:
--		if (enable) {
-+		/* The composite I2SIN4 state owns BCK, LRCK and both data pins. */
-+		if (enable)
- 			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SIN4_ON);
--			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SOUT4_ON);
--		} else {
-+		else
- 			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SIN4_OFF);
--			mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_I2SOUT4_OFF);
--		}
- 		break;
- 	case MT6878_DAI_VOW:
- 		if (enable) {
+@@ -1998,4 +1953,3 @@ MODULE_DESCRIPTION("MT6878 mt6369 ALSA SoC machine driver");
+ MODULE_AUTHOR("Shane Chien <shane.chien@mediatek.com>");
+ MODULE_LICENSE("GPL");
+ MODULE_ALIAS("mt6878 mt6369 soc card");
+-

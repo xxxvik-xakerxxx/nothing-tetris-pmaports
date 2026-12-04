@@ -17,7 +17,7 @@ Build/package helpers used by CI remain here; do not run all scripts as a batch.
 | Display routing | `check-mt6878-display-route.sh` |
 | GNSS source/protocol boundaries | `check-gnss-boot-protocol.py`, `check-gnss-navigation-boundary.sh`, `check-gnss-v051-readonly.sh` |
 | GPU/actuator prerequisites | `check-panthor-compile-only.sh`, `check-panthor-vgpu-readback.py`, `check-pd9302a-compile-only.sh` |
-| SCP/inventory/patch contracts | `check-scp-region-host.py`, `check-sensor-list-reply.py`, `check-vendor-patch-application.py` |
+| SCP/inventory/patch contracts | `check-scp-region-host.py` (Linux 6.18 snapshot in CI), `check-sensor-list-reply.py`, `check-vendor-patch-application.py` |
 
 Some source gates compile bounded host fixtures or require exact upstream
 checkouts; inspect their inputs before use. Tests are under `scripts/tests/`

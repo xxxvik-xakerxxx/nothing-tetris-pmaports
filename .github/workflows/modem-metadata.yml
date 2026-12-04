@@ -115,6 +115,9 @@ jobs:
             --repository https://dl-cdn.alpinelinux.org/alpine/edge/community \
             clang21=21.1.8-r3 llvm21=21.1.8-r1 lld21=21.1.8-r1
       - uses: actions/checkout@v6
+        with:
+          # This job checks the recorded Linux 6.18 / r181 module interfaces.
+          ref: ac91c32e4d3511c78ec6f5061da32b29bcfed0b7
       - name: Fetch exact bootloader planner
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

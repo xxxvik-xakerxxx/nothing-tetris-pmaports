@@ -11,15 +11,12 @@ tmp_dir=$(mktemp -d)
 trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
 
 git -C "$source_tree" cat-file -e "$source_commit^{commit}"
-git -C "$source_tree" archive "$source_commit" connectivity/gps/data_link |
+git -C "$source_tree" archive "$source_commit" connectivity/gps |
 	tar -xf - -C "$tmp_dir"
 
-patch -s -p1 -d "$tmp_dir" \
-	< "$kernel_pkg/1002-vendor-gnss-linux-6.18-compat.patch.vendor"
-patch -s -p1 -d "$tmp_dir" \
-	< "$kernel_pkg/1003-vendor-gnss-v051-readonly-uapi.patch.vendor"
-patch -s -F0 -p1 -d "$tmp_dir" \
-	< "$kernel_pkg/1004-vendor-gnss-finalize-fsm-records.patch.vendor"
+sed -i 's/\r$//' "$tmp_dir/connectivity/gps/data_link/linux/gps_dl_linux_clock_mng.c"
+patch -s --fuzz=0 -p1 -d "$tmp_dir" \
+	< "$kernel_pkg/mt6878-vendor-gnss.patch.vendor"
 
 CC="${HOSTCC:-${CC:-cc}}" \
 	sh "$tmp_dir/connectivity/gps/data_link/tests/run_gpsdl_v051_abi_test.sh"

@@ -1,0 +1,1293 @@
+Subject: [PATCH] mt6878: Port the SCP and sensor framework with a fail-closed firmware handoff.
+---
+
+diff --git a/drivers/misc/mediatek/scp/include/scp.h b/drivers/misc/mediatek/scp/include/scp.h
+index ec4540e..8b83788 100644
+--- a/drivers/misc/mediatek/scp/include/scp.h
++++ b/drivers/misc/mediatek/scp/include/scp.h
+@@ -215,8 +215,9 @@ extern enum scp_ipi_status scp_ipi_registration(enum ipi_id id,
+ extern enum scp_ipi_status scp_ipi_unregistration(enum ipi_id id);
+ 
+ /* A common API to send message to SCP */
+-extern enum scp_ipi_status scp_ipi_send(enum ipi_id id, void *buf,
++extern enum scp_ipi_status mtk_vendor_scp_ipi_send(enum ipi_id id, void *buf,
+ 	unsigned int len, unsigned int wait, enum scp_core_id scp_id);
++#define scp_ipi_send mtk_vendor_scp_ipi_send
+ 
+ 
+ /* APIs to lock scp and make scp awaken */
+@@ -252,4 +253,3 @@ extern int get_scp_dram_region_manage(void);
+ extern void scp_send_thermal_wq(enum SCP_THERMAL_TYPE type);
+ 
+ #endif
+-
+diff --git a/drivers/misc/mediatek/scp/rv/Makefile b/drivers/misc/mediatek/scp/rv/Makefile
+index 23c538b..5013436 100644
+--- a/drivers/misc/mediatek/scp/rv/Makefile
++++ b/drivers/misc/mediatek/scp/rv/Makefile
+@@ -24,3 +24,4 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include
+ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/aee/aed/
+ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/clk/mediatek/
+ ccflags-y += -I$(DEVICE_MODULES_PATH)/sound/soc/mediatek/common
++ccflags-y += -include $(DEVICE_MODULES_PATH)/include/linux/soc/mediatek/mtk_sip_svc.h
+diff --git a/drivers/misc/mediatek/scp/rv/scp_awake.c b/drivers/misc/mediatek/scp/rv/scp_awake.c
+index b70f126..89b89d0 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_awake.c
++++ b/drivers/misc/mediatek/scp/rv/scp_awake.c
+@@ -56,7 +56,7 @@ struct mutex scp_awake_mutexs[SCP_CORE_TOTAL];
+  */
+ int scp_awake_lock(void *_scp_id)
+ {
+-	enum scp_core_id scp_id = (enum scp_core_id) _scp_id;
++	enum scp_core_id scp_id = (unsigned long)_scp_id;
+ 	unsigned long spin_flags;
+ 	char *core_id;
+ 	int *scp_awake_count;
+@@ -87,7 +87,9 @@ int scp_awake_lock(void *_scp_id)
+ 
+ 	/*set a direct IPI to awake SCP */
+ 	/*pr_debug("scp_awake_lock: try to awake %s\n", core_id);*/
+-	writel(0xA0 | (1 << AP_AWAKE_LOCK), INFRA_IRQ_SET);
++	if (regmap_write(scpreg.scpsys, INFRA_IRQ_SET,
++			 0xA0 | (1 << AP_AWAKE_LOCK)))
++		goto lock_failed;
+ 
+ 	count = 0;
+ 	while (++count != SCP_AWAKE_TIMEOUT) {
+@@ -103,7 +105,8 @@ int scp_awake_lock(void *_scp_id)
+ 			break;
+ 		}
+ 
+-		tmp = readl(INFRA_IRQ_SET);
++		if (regmap_read(scpreg.scpsys, INFRA_IRQ_SET, &tmp))
++			break;
+ 		if ((tmp & 0xA0) != 0xA0) {
+ 			pr_notice("%s: INFRA_IRQ_SET %x\n", __func__, tmp);
+ 			break;
+@@ -115,8 +118,11 @@ int scp_awake_lock(void *_scp_id)
+ 		udelay(10);
+ 	}
+ 	/* clear status */
+-	writel(0xA0 | (1 << AP_AWAKE_LOCK), INFRA_IRQ_CLEAR);
++	if (regmap_write(scpreg.scpsys, INFRA_IRQ_CLEAR,
++			 0xA0 | (1 << AP_AWAKE_LOCK)))
++		ret = -1;
+ 
++lock_failed:
+ 	/* scp lock awake success*/
+ 	if (ret != -1)
+ 		*scp_awake_count = *scp_awake_count + 1;
+@@ -174,7 +180,7 @@ EXPORT_SYMBOL_GPL(scp_awake_lock);
+  */
+ int scp_awake_unlock(void *_scp_id)
+ {
+-	enum scp_core_id scp_id = (enum scp_core_id) _scp_id;
++	enum scp_core_id scp_id = (unsigned long)_scp_id;
+ 	unsigned long spin_flags;
+ 	int *scp_awake_count;
+ 	char *core_id;
+@@ -205,7 +211,9 @@ int scp_awake_unlock(void *_scp_id)
+ 
+ 	/* WE1: set a direct IPI to release awake SCP */
+ 	/*pr_debug("scp_awake_lock: try to awake %s\n", core_id);*/
+-	writel(0xA0 | (1 << AP_AWAKE_UNLOCK), INFRA_IRQ_SET);
++	if (regmap_write(scpreg.scpsys, INFRA_IRQ_SET,
++			 0xA0 | (1 << AP_AWAKE_UNLOCK)))
++		goto unlock_failed;
+ 
+ 	count = 0;
+ 	while (++count != SCP_AWAKE_TIMEOUT) {
+@@ -220,7 +228,8 @@ int scp_awake_unlock(void *_scp_id)
+ 			break;
+ 		}
+ 
+-		tmp = readl(INFRA_IRQ_SET);
++		if (regmap_read(scpreg.scpsys, INFRA_IRQ_SET, &tmp))
++			break;
+ 		if ((tmp & 0xA0) != 0xA0) {
+ 			pr_notice("%s: INFRA7_IRQ_SET %x\n", __func__, tmp);
+ 			break;
+@@ -232,8 +241,11 @@ int scp_awake_unlock(void *_scp_id)
+ 		udelay(10);
+ 	}
+ 	/* clear status */
+-	writel(0xA0 | (1 << AP_AWAKE_UNLOCK), INFRA_IRQ_CLEAR);
++	if (regmap_write(scpreg.scpsys, INFRA_IRQ_CLEAR,
++			 0xA0 | (1 << AP_AWAKE_UNLOCK)))
++		ret = -1;
+ 
++unlock_failed:
+ 	/* scp unlock awake success*/
+ 	if (ret != -1) {
+ 		if (*scp_awake_count <= 0)
+@@ -339,9 +351,6 @@ int scp_sys_full_reset(void)
+ #if SCP_SECURE_DUMP_MEASURE
+ 		scpdump_cal[2].start = ktime_get_boottime_ns();
+ #endif
+-		tmp = (void *)(scp_ap_dram_virt +
+-			ROUNDUP(scp_region_info_copy.ap_dram_size, 1024)
+-			* scpreg.core_nums);
+ 		scp_restore_dram();
+ #if SCP_SECURE_DUMP_MEASURE
+ 		scpdump_cal[2].end = ktime_get_boottime_ns();
+@@ -388,4 +397,3 @@ int scp_clr_spm_reg(void *unused)
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(scp_clr_spm_reg);
+-
+diff --git a/drivers/misc/mediatek/scp/rv/scp_dvfs.c b/drivers/misc/mediatek/scp/rv/scp_dvfs.c
+index f118f65..cafd47d 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_dvfs.c
++++ b/drivers/misc/mediatek/scp/rv/scp_dvfs.c
+@@ -35,9 +35,9 @@
+ #include <linux/build_bug.h>
+ #include <clk-fmeter.h>
+ 
+-#if IS_ENABLED(CONFIG_DEVICE_MODULES_MFD_MT6397)
++#if IS_ENABLED(CONFIG_MFD_MT6397)
+ #include <linux/mfd/mt6397/core.h>
+-#endif /* IS_ENABLED(CONFIG_DEVICE_MODULES_MFD_MT6397) */
++#endif /* IS_ENABLED(CONFIG_MFD_MT6397) */
+ 
+ #if IS_ENABLED(CONFIG_OF)
+ #include <linux/of.h>
+@@ -56,7 +56,7 @@
+ #endif
+ #define pr_fmt(fmt)			"[scp_dvfs]: " fmt
+ 
+-#if IS_ENABLED(CONFIG_DEVICE_MODULES_MFD_MT6397)
++#if IS_ENABLED(CONFIG_MFD_MT6397)
+ #define pmic_main_chip			mt6397_chip
+ #endif
+ 
+@@ -857,18 +857,19 @@ int scp_request_freq(void)
+ 		return scp_request_freq_vcore();
+ }
+ 
+-void wait_scp_dvfs_init_done(void)
++int wait_scp_dvfs_init_done(void)
+ {
+ 	int count = 0;
+ 
+ 	while (atomic_read(&g_scp_dvfs_init_done) != 1) {
+-		mdelay(1);
+-		count++;
+-		if (count > 3000) {
+-			pr_notice("SCP dvfs driver init fail\n");
+-			WARN_ON(1);
++		if (count++ >= 3000) {
++			pr_err("SCP dvfs driver init timed out\n");
++			return -ETIMEDOUT;
+ 		}
++		mdelay(1);
+ 	}
++
++	return 0;
+ }
+ 
+ static int set_scp_clk_mux(unsigned int  pll_ctrl_flag)
+@@ -1574,6 +1575,7 @@ static unsigned int __init _get_freq_by_fmeter(void)
+ 
+ static unsigned int __init _get_ulposc_clk_by_fmeter_wrapper(void)
+ {
++#if IS_REACHABLE(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK)
+ 	unsigned int result_freq;
+ 
+ 	result_freq = mt_get_fmeter_freq(g_dvfs_dev.ccf_fmeter_id, g_dvfs_dev.ccf_fmeter_type);
+@@ -1584,6 +1586,9 @@ static unsigned int __init _get_ulposc_clk_by_fmeter_wrapper(void)
+ 		WARN_ON(1);
+ 	}
+ 	return FM_FREQ2CNT(result_freq) / 1000;
++#else
++	return 0;
++#endif
+ }
+ 
+ static unsigned int __init get_ulposc_clk_by_fmeter_topck_abist(void)
+@@ -2792,7 +2797,9 @@ static int __init mt_scp_dts_init(struct platform_device *pdev)
+ 	 */
+ 	g_dvfs_dev.not_support_vlp_fmeter = of_property_read_bool(node,
+ 					PROPNAME_NOT_SUPPORT_VLP_FM);
+-	g_dvfs_dev.ccf_fmeter_support = of_property_read_bool(node, PROPNAME_U2_FM_SUPPORT);
++	g_dvfs_dev.ccf_fmeter_support =
++		IS_REACHABLE(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK) &&
++		of_property_read_bool(node, PROPNAME_U2_FM_SUPPORT);
+ 	if (!g_dvfs_dev.ccf_fmeter_support) {
+ 		pr_notice("[%s]: fmeter api havn't been provided, use legacy one\n", __func__);
+ 	} else {
+@@ -2803,7 +2810,11 @@ static int __init mt_scp_dts_init(struct platform_device *pdev)
+ 			g_dvfs_dev.ccf_fmeter_type = ABIST;
+ 
+ 		/* enum FMETER_ID */
++#if IS_REACHABLE(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK)
+ 		ret = mt_get_fmeter_id(FID_ULPOSC2);
++#else
++		ret = FID_NULL;
++#endif
+ 		g_dvfs_dev.ccf_fmeter_id = ret;
+ 		pr_notice("[%s]: init ccf fmeter api, id: %d, type: %d\n",
+ 			__func__, g_dvfs_dev.ccf_fmeter_id, g_dvfs_dev.ccf_fmeter_type);
+@@ -2953,11 +2964,11 @@ DTS_INIT_FAILED:
+ /***************************************
+  * this function should never be called
+  ****************************************/
+-static int mt_scp_dvfs_pdrv_remove(struct platform_device *pdev)
++static void mt_scp_dvfs_pdrv_remove(struct platform_device *pdev)
+ {
+ 	if (!scp_dvfs_feature_enable()) {
+ 		pr_notice("bypass scp dvfs pdrv remove\n");
+-		return 0;
++		return;
+ 	}
+ 
+ 	kfree(g_dvfs_dev.opp);
+@@ -2966,7 +2977,6 @@ static int mt_scp_dvfs_pdrv_remove(struct platform_device *pdev)
+ 	kfree(g_dvfs_dev.ulposc_hw.cali_freq);
+ 	kfree(g_dvfs_dev.ulposc_hw.cali_configs);
+ 
+-	return 0;
+ }
+ 
+ static struct platform_driver mt_scp_dvfs_pdrv __refdata = {
+@@ -3005,4 +3015,3 @@ void scp_dvfs_exit(void)
+ {
+ 	platform_driver_unregister(&mt_scp_dvfs_pdrv);
+ }
+-
+diff --git a/drivers/misc/mediatek/scp/rv/scp_dvfs.h b/drivers/misc/mediatek/scp/rv/scp_dvfs.h
+index a8df7c5..7613cb6 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_dvfs.h
++++ b/drivers/misc/mediatek/scp/rv/scp_dvfs.h
+@@ -296,7 +296,7 @@ extern int scp_request_freq(void);
+ extern int scp_resource_req(unsigned int req);
+ extern uint32_t scp_get_freq(void);
+ extern void scp_init_vcore_request(void);
+-extern void wait_scp_dvfs_init_done(void);
++int wait_scp_dvfs_init_done(void);
+ extern bool sync_ulposc_cali_data_to_scp(void);
+ extern int __init scp_dvfs_init(void);
+ extern void scp_dvfs_exit(void);
+diff --git a/drivers/misc/mediatek/scp/rv/scp_excep.c b/drivers/misc/mediatek/scp/rv/scp_excep.c
+index d880da0..42f5cc7 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_excep.c
++++ b/drivers/misc/mediatek/scp/rv/scp_excep.c
+@@ -305,9 +305,16 @@ void scp_do_regdump(uint32_t *out, uint32_t *out_end)
+ 		*buf = reg_save_list[i].size;
+ 		buf++;
+ 		from = scp_regdump_virt + (reg_save_list[i].addr & 0xfffff);
+-		if ((reg_save_list[i].addr & 0xfff00000) < 0x10700000)
+-			from = scpreg.scpsys + (reg_save_list[i].addr & 0xfff);
+-		memcpy_from_scp(buf, from, reg_save_list[i].size);
++		if ((reg_save_list[i].addr & 0xfff00000) < 0x10700000) {
++			if (regmap_bulk_read(scpreg.scpsys,
++					     reg_save_list[i].addr & 0xfff, buf,
++					     reg_save_list[i].size / sizeof(*buf))) {
++				pr_err("[SCP] infrastructure register dump failed\n");
++				break;
++			}
++		} else {
++			memcpy_from_scp(buf, from, reg_save_list[i].size);
++		}
+ 		buf += (reg_save_list[i].size / sizeof(uint32_t));
+ 	}
+ }
+@@ -728,8 +735,10 @@ void scp_aed(enum SCP_RESET_TYPE type, enum scp_core_id id)
+ 
+ 	while (1) {
+ 		/* wait for previous coredump complete */
++#if IS_REACHABLE(CONFIG_MTK_AEE_AED)
+ 		if (aee_get_mode() == AEE_MODE_CUSTOMER_USER)
+ 			break;
++#endif
+ 		ret = wait_for_completion_interruptible_timeout(
+ 			&scp_coredump_comp, timeout);
+ 		if (ret == 0) {
+@@ -812,7 +821,7 @@ void scp_aed_reset_bypass_once(void)
+ }
+ 
+ static ssize_t scp_A_dump_show(struct file *filep,
+-		struct kobject *kobj, struct bin_attribute *attr,
++		struct kobject *kobj, const struct bin_attribute *attr,
+ 		char *buf, loff_t offset, size_t size)
+ {
+ 	unsigned int length = 0;
+@@ -971,4 +980,3 @@ void scp_excep_cleanup(void)
+ 
+ 	pr_debug("[SCP] %s ends\n", __func__);
+ }
+-
+diff --git a/drivers/misc/mediatek/scp/rv/scp_helper.c b/drivers/misc/mediatek/scp/rv/scp_helper.c
+index c54a25e..b683a76 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_helper.c
++++ b/drivers/misc/mediatek/scp/rv/scp_helper.c
+@@ -29,7 +29,9 @@
+ #include <linux/ioport.h>
+ #include <linux/io.h>
+ #include <linux/err.h>
++#include <linux/overflow.h>
+ #include <linux/debugfs.h>
++#include <linux/mfd/syscon.h>
+ //#include <mt-plat/sync_write.h>
+ //#include <mt-plat/aee.h>
+ #include <linux/delay.h>
+@@ -41,8 +43,8 @@
+ #include "scp_scpctl.h"
+ #include "scp.h"
+ 
+-#ifdef CONFIG_OF_RESERVED_MEM
+ #include <linux/of_reserved_mem.h>
++#ifdef CONFIG_OF_RESERVED_MEM
+ #include "scp_reservedmem_define.h"
+ #endif
+ 
+@@ -60,6 +62,45 @@
+ 
+ #include "scp_low_pwr_dbg.h"
+ 
++/* Manual bring-up only: isolate the resource vote from DVFS/calibration. */
++static bool bootstrap_26m;
++module_param(bootstrap_26m, bool, 0444);
++MODULE_PARM_DESC(bootstrap_26m,
++	"Diagnostic: hold the SCP 26M resource until unload/reboot; DVFS must be disabled");
++static bool bootstrap_26m_held;
++
++static int scp_bootstrap_resource_get(void)
++{
++	int ret;
++
++	if (!bootstrap_26m)
++		return 0;
++	if (scp_dvfs_feature_enable())
++		return -EINVAL;
++	if (bootstrap_26m_held)
++		return -EBUSY;
++	ret = scp_resource_req(SCP_REQ_26M);
++	if (ret)
++		return ret < 0 ? ret : -EIO;
++	bootstrap_26m_held = true;
++	pr_notice("[SCP] diagnostic 26M resource held until unload/reboot\n");
++	return 0;
++}
++
++static void scp_bootstrap_resource_put(void)
++{
++	int ret;
++
++	if (!bootstrap_26m_held)
++		return;
++	ret = scp_resource_req(SCP_REQ_RELEASE);
++	if (ret) {
++		pr_err("[SCP] diagnostic resource release failed: %d; reboot required\n", ret);
++		return;
++	}
++	bootstrap_26m_held = false;
++}
++
+ /* scp semaphore timeout count definition */
+ #define SEMAPHORE_TIMEOUT 5000
+ #define SEMAPHORE_3WAY_TIMEOUT 5000
+@@ -654,8 +695,9 @@ static void scp_A_notify_ws(struct work_struct *ws)
+ 		container_of(ws, struct scp_work_struct, work);
+ 	unsigned int scp_notify_flag = sws->flags;
+ 
+-	while (IS_ERR_OR_NULL((void const *) scpreg.scpsys))
+-		msleep(100);
++	/* The shared infrastructure regmap is required before SCP is started. */
++	if (WARN_ON_ONCE(IS_ERR_OR_NULL(scpreg.scpsys)))
++		return;
+ 
+ #if SCP_RECOVERY_SUPPORT
+ 	if (atomic_read(&scp_reset_status) == RESET_STATUS_START_WDT) {
+@@ -790,11 +832,7 @@ static void scp_A_set_ready(void)
+ {
+ 	pr_debug("[SCP] %s()\n", __func__);
+ #if SCP_BOOT_TIME_OUT_MONITOR
+-	/* confirm scpsys has already probed */
+-	if (IS_ERR_OR_NULL((void const *) scpreg.scpsys))
+-		pr_notice("[SCP] scpreg.scpsys error\n");
+-	else
+-		del_timer(&scp_ready_timer[SCP_A_ID].tl);
++	timer_delete(&scp_ready_timer[SCP_A_ID].tl);
+ #endif
+ 	scp_A_notify_work.flags = 1;
+ 	scp_schedule_work(&scp_A_notify_work);
+@@ -2149,16 +2187,152 @@ int scp_check_resource(void)
+ }
+ 
+ #if SCP_RECOVERY_SUPPORT
+-void scp_region_info_init(void)
++static bool scp_region_range_valid(u32 start, u32 size)
+ {
++	u32 end;
++
++	return start && size && !check_add_overflow(start, size, &end);
++}
++
++static u32 scp_region_dram_map_size(void)
++{
++	u32 size = scp_region_info_copy.ap_dram_size;
++	u32 rounded, span, offset, backup;
++
++	if (!size || size > 0x7fffffffU ||
++	    check_add_overflow(size, 1023U, &rounded))
++		return 0;
++	rounded &= ~1023U;
++
++	/* Secure recovery does not dereference the backup through this mapping. */
++	if (scpreg.secure_dump)
++		return rounded;
++	if (scpreg.core_nums < 1 || scpreg.core_nums > 2 ||
++	    check_mul_overflow(rounded, scpreg.core_nums, &offset) ||
++	    check_add_overflow(scp_region_info_copy.ap_dram_start, offset, &backup) ||
++	    backup != scp_region_info_copy.ap_dram_backup_start ||
++	    check_add_overflow(offset, rounded, &span))
++		return 0;
++	return span;
++}
++
++static bool scp_region_dram_valid(u32 start, u32 size)
++{
++	u32 end, span = scp_region_dram_map_size();
++
++	return size && span && scp_region_range_valid(start, span) &&
++		!check_add_overflow(start, size, &end) &&
++		scp_region_info_copy.ap_dram_backup_start >= end &&
++		scp_region_range_valid(scp_region_info_copy.ap_dram_backup_start, size);
++}
++
++static int scp_region_info_validate(void)
++{
++	if (scp_region_info_copy.struct_size < sizeof(scp_region_info_copy)) {
++		pr_err("[SCP] region-info too small: %u < %zu\n",
++		       scp_region_info_copy.struct_size,
++		       sizeof(scp_region_info_copy));
++		return -EPROTO;
++	}
++
++	if (!scp_region_range_valid(scp_region_info_copy.ap_loader_start,
++				    scp_region_info_copy.ap_loader_size) ||
++	    scp_region_info_copy.ap_loader_size > SCP_A_TCM_SIZE) {
++		pr_err("[SCP] invalid loader region-info\n");
++		return -EINVAL;
++	}
++
++	if (!scp_region_range_valid(scp_region_info_copy.ap_firmware_start,
++				    scp_region_info_copy.ap_firmware_size)) {
++		pr_err("[SCP] invalid firmware region-info\n");
++		return -EINVAL;
++	}
++
++	if ((scpreg.scp_dram_region == 1 ||
++	     scp_region_info_copy.ap_dram_start ||
++	     scp_region_info_copy.ap_dram_size) &&
++	    !scp_region_dram_valid(scp_region_info_copy.ap_dram_start,
++				   scp_region_info_copy.ap_dram_size)) {
++		pr_err("[SCP] invalid DRAM recovery span in region-info\n");
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static bool scp_region_contains(u64 base, u64 capacity, u32 start, u32 size)
++{
++	u64 offset;
++
++	if (!capacity || !size || start < base)
++		return false;
++	offset = (u64)start - base;
++	return offset < capacity && size <= capacity - offset;
++}
++
++static int scp_region_memory_validate(u64 base, u64 capacity)
++{
++	if (!scp_region_contains(base, capacity,
++			scp_region_info_copy.ap_loader_start,
++			scp_region_info_copy.ap_loader_size) ||
++	    !scp_region_contains(base, capacity,
++			scp_region_info_copy.ap_firmware_start,
++			scp_region_info_copy.ap_firmware_size))
++		return -ERANGE;
++	if (scp_region_info_copy.ap_dram_size &&
++	    (!scp_region_contains(base, capacity,
++			scp_region_info_copy.ap_dram_start,
++			scp_region_dram_map_size()) ||
++	     !scp_region_contains(base, capacity,
++			scp_region_info_copy.ap_dram_backup_start,
++			scp_region_info_copy.ap_dram_size)))
++		return -ERANGE;
++	return 0;
++}
++
++static int scp_region_info_init(void)
++{
++	struct device_node *node;
++	struct reserved_mem *rmem;
++	int ret;
++
++	if (SCP_REGION_INFO_OFFSET + sizeof(scp_region_info_copy) >
++	    SCP_TCM_SIZE) {
++		pr_err("[SCP] region-info lies outside TCM\n");
++		return -EINVAL;
++	}
++
+ 	/*get scp loader/firmware info from scp sram*/
+ 	scp_region_info = (SCP_TCM + SCP_REGION_INFO_OFFSET);
+ 	pr_debug("[SCP] scp_region_info = %px\n", scp_region_info);
+ 	memcpy_from_scp(&scp_region_info_copy,
+ 		scp_region_info, sizeof(scp_region_info_copy));
++
++	ret = scp_region_info_validate();
++	if (ret)
++		return ret;
++	/* LK's firmware reservation is distinct from scp-mem-key shared memory. */
++	node = of_find_compatible_node(NULL, NULL, "mediatek,SCP-reserved");
++	if (!node)
++		return -ENODEV;
++	if (!of_property_read_bool(node, "no-map")) {
++		of_node_put(node);
++		return -EINVAL;
++	}
++	rmem = of_reserved_mem_lookup(node);
++	of_node_put(node);
++	if (!rmem)
++		return -ENODEV;
++	ret = scp_region_memory_validate(rmem->base, rmem->size);
++	if (ret)
++		pr_err("[SCP] region-info exceeds reserved firmware memory\n");
++	return ret;
+ }
+ #else
+-void scp_region_info_init(void) {}
++static int scp_region_info_init(void)
++{
++	return -EOPNOTSUPP;
++}
+ #endif
+ 
+ void scp_recovery_init(void)
+@@ -2191,10 +2365,10 @@ void scp_recovery_init(void)
+ 		scp_region_info_copy.regdump_size);
+ 
+ 	if ((int)(scp_region_info_copy.ap_dram_size) > 0) {
+-		/*if l1c enable, map it (include backup) */
++		/* Validated against the selected recovery path and LK reservation. */
+ 		scp_ap_dram_virt = ioremap_wc(
+ 		scp_region_info_copy.ap_dram_start,
+-		ROUNDUP(scp_region_info_copy.ap_dram_size, 1024)*4);
++		scp_region_dram_map_size());
+ 
+ 	pr_notice("[SCP] scp_ap_dram_virt map: 0x%x + 0x%x\n",
+ 		scp_region_info_copy.ap_dram_start,
+@@ -2729,6 +2903,11 @@ static int scp_device_probe(struct platform_device *pdev)
+ 		pr_notice("[SCP] total_tcmsize not found\n");
+ 		return -ENODEV;
+ 	}
++	if (scpreg.scp_tcmsize > scpreg.total_tcmsize) {
++		pr_err("[SCP] invalid TCM size: 0x%x > 0x%x\n",
++		       scpreg.scp_tcmsize, scpreg.total_tcmsize);
++		return -EINVAL;
++	}
+ 	pr_debug("[SCP] scpreg.scp_tcmsize = %d\n", scpreg.scp_tcmsize);
+ 
+ 	/* scp core 0 */
+@@ -2972,37 +3151,68 @@ static void scp_device_shutdown(struct platform_device *dev)
+ 	system_shutdown = true;
+ }
+ 
+-static int scp_device_remove(struct platform_device *dev)
++static void scp_device_remove(struct platform_device *dev)
+ {
+ 	if (scp_mbox_info) {
+-		kfree(scp_mbox_info);
++		vfree(scp_mbox_info);
+ 		scp_mbox_info = NULL;
+ 	}
+ 	if (scp_mbox_pin_recv) {
+-		kfree(scp_mbox_pin_recv);
++		vfree(scp_mbox_pin_recv);
+ 		scp_mbox_pin_recv = NULL;
+ 	}
+ 	if (scp_mbox_pin_send) {
+-		kfree(scp_mbox_pin_send);
++		vfree(scp_mbox_pin_send);
+ 		scp_mbox_pin_send = NULL;
+ 	}
+ 
+-	return 0;
+ }
+ 
+-static int scpsys_device_probe(struct platform_device *pdev)
++static int scp_infracfg_init(void)
+ {
+-	int ret = 0;
+-	struct resource *res;
+-	struct device *dev = &pdev->dev;
++	struct device_node *scp, *infra;
++	struct resource res;
++	struct regmap *map;
++	int ret;
+ 
+-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+-	scpreg.scpsys = devm_ioremap_resource(dev, res);
+-	//pr_notice("[SCP] scpreg.scpsys = %x\n", scpreg.scpsys);
+-	if (IS_ERR((void const *) scpreg.scpsys)) {
+-		pr_notice("[SCP] scpreg.scpsys error\n");
+-		return -1;
++	scp = of_find_compatible_node(NULL, NULL, "mediatek,scp");
++	if (!scp)
++		return -ENODEV;
++	if (!of_device_is_available(scp)) {
++		of_node_put(scp);
++		return -ENODEV;
+ 	}
++	if (of_property_count_u32_elems(scp, "mediatek,infracfg") != 1) {
++		of_node_put(scp);
++		return -EINVAL;
++	}
++	infra = of_parse_phandle(scp, "mediatek,infracfg", 0);
++	of_node_put(scp);
++	if (!infra)
++		return -EINVAL;
++	/* This driver uses MT6878's always-on wake IRQ and dump registers. */
++	if (!of_device_is_available(infra) ||
++	    !of_device_is_compatible(infra, "mediatek,mt6878-infracfg-ao") ||
++	    !of_device_is_compatible(infra, "syscon")) {
++		ret = -EINVAL;
++		goto out;
++	}
++	ret = of_address_to_resource(infra, 0, &res);
++	if (ret)
++		goto out;
++	if (resource_size(&res) < 0x1000) {
++		ret = -ERANGE;
++		goto out;
++	}
++	/* Share the existing syscon owner; never claim/map its MMIO twice. */
++	map = syscon_node_to_regmap(infra);
++	if (IS_ERR(map)) {
++		ret = PTR_ERR(map);
++		goto out;
++	}
++	scpreg.scpsys = map;
++out:
++	of_node_put(infra);
+ 	return ret;
+ }
+ 
+@@ -3030,22 +3240,6 @@ static struct platform_driver mtk_scp_device = {
+ 	},
+ };
+ 
+-static const struct of_device_id scpsys_of_ids[] = {
+-	{ .compatible = "mediatek,infracfg_ao", },
+-	{}
+-};
+-
+-static struct platform_driver mtk_scpsys_device = {
+-	.probe = scpsys_device_probe,
+-	.driver = {
+-		.name = "scpsys",
+-		.owner = THIS_MODULE,
+-#ifdef CONFIG_OF
+-		.of_match_table = scpsys_of_ids,
+-#endif
+-	},
+-};
+-
+ int notify_scp_semaphore_event(struct notifier_block *nb,
+ 			       unsigned long event, void *v)
+ {
+@@ -3084,8 +3278,28 @@ static int __init scp_init(void)
+ 	}
+ 	scp_dvfs_cali_ready = 0;
+ 
+-	pr_notice("scp_dvfs_init status = %d\n", scp_dvfs_init());
+-	wait_scp_dvfs_init_done();
++	ret = scp_infracfg_init();
++	if (ret) {
++		pr_err("[SCP] shared infracfg unavailable: %d\n", ret);
++		return ret;
++	}
++
++	ret = scp_dvfs_init();
++	pr_notice("scp_dvfs_init status = %d\n", ret);
++	if (ret)
++		return ret;
++
++	ret = wait_scp_dvfs_init_done();
++	if (ret) {
++		scp_dvfs_exit();
++		return ret;
++	}
++	ret = scp_bootstrap_resource_get();
++	if (ret) {
++		pr_err("[SCP] diagnostic resource request failed: %d\n", ret);
++		scp_dvfs_exit();
++		return ret;
++	}
+ 
+ 	if (scp_dvfs_feature_enable()) {
+ 		/* pll maybe gate, request pll before access any scp reg/sram */
+@@ -3100,12 +3314,6 @@ static int __init scp_init(void)
+ 		goto err_without_unregister;
+ 	}
+ 
+-	ret = platform_driver_register(&mtk_scpsys_device);
+-	if (ret) {
+-		pr_notice("[SCP] scpsys probe fail %d\n", ret);
+-		goto err;
+-	}
+-
+ 	/* skip initial if dts status = "disable" */
+ 	if (!scp_enable[SCP_A_ID]) {
+ 		pr_notice("[SCP] scp disabled!!\n");
+@@ -3119,7 +3327,11 @@ static int __init scp_init(void)
+ #endif
+ 	sap_init();
+ 	/* scp platform initialise */
+-	scp_region_info_init();
++	ret = scp_region_info_init();
++	if (ret) {
++		pr_err("[SCP] invalid TCM region-info: %d\n", ret);
++		goto err_region_info;
++	}
+ 	pr_debug("[SCP] platform init\n");
+ 	scp_awake_init();
+ 	scp_workqueue = create_singlethread_workqueue("SCP_WQ");
+@@ -3211,10 +3423,20 @@ static int __init scp_init(void)
+ 	if(scpreg.mbrain)
+ 		scp_sys_res_mbrain_plat_init();
+ 
++	return ret;
++err_region_info:
++	scp_bootstrap_resource_put();
++	platform_driver_unregister(&mtk_scp_device);
++	if (scp_dvfs_feature_enable()) {
++		scp_resource_req(SCP_REQ_RELEASE);
++		scp_pll_ctrl_set(PLL_DISABLE, CLK_26M);
++	}
++	scp_dvfs_exit();
+ 	return ret;
+ err:
+ 	platform_driver_unregister(&mtk_scp_device);
+ err_without_unregister:
++	scp_bootstrap_resource_put();
+ 	/* remember to release scp_dvfs resource */
+ 	if (scp_dvfs_feature_enable()) {
+ 		scp_resource_req(SCP_REQ_RELEASE);
+@@ -3261,8 +3483,9 @@ static void __exit scp_exit(void)
+ 
+ #if SCP_BOOT_TIME_OUT_MONITOR
+ 	for (i = 0; i < SCP_CORE_TOTAL ; i++)
+-		del_timer(&scp_ready_timer[i].tl);
++		timer_delete_sync(&scp_ready_timer[i].tl);
+ #endif
++	scp_bootstrap_resource_put();
+ }
+ 
+ device_initcall_sync(scp_init);
+diff --git a/drivers/misc/mediatek/scp/rv/scp_helper.h b/drivers/misc/mediatek/scp/rv/scp_helper.h
+index 6d0bd75..e06d842 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_helper.h
++++ b/drivers/misc/mediatek/scp/rv/scp_helper.h
+@@ -10,6 +10,7 @@
+ #include <linux/notifier.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/regmap.h>
+ #include <linux/soc/mediatek/mtk_sip_svc.h>
+ #include "scp_reg.h"
+ #include "scp_feature_define.h"
+@@ -124,7 +125,7 @@ struct scp_bus_tracker_status {
+ };
+ 
+ struct scp_regs {
+-	void __iomem *scpsys;
++	struct regmap *scpsys;
+ 	void __iomem *sram;
+ 	void __iomem *cfg;
+ 	void __iomem *clkctrl;
+diff --git a/drivers/misc/mediatek/scp/rv/scp_reg.h b/drivers/misc/mediatek/scp/rv/scp_reg.h
+index 0950b9e..1b6ee58 100644
+--- a/drivers/misc/mediatek/scp/rv/scp_reg.h
++++ b/drivers/misc/mediatek/scp/rv/scp_reg.h
+@@ -259,12 +259,12 @@
+ #define R_CORE1_CACHE_RAM		(scpreg.l1cctrl + 0x20000)
+ 
+ /* INFRA_IRQ (always on register) */
+-#define INFRA_IRQ_SET			(scpreg.scpsys + 0x0B14)
++#define INFRA_IRQ_SET			0x0B14
+ 	#define AP_AWAKE_LOCK		(0)
+ 	#define AP_AWAKE_UNLOCK		(1)
+ 	#define CONNSYS_AWAKE_LOCK	(2)
+ 	#define CONNSYS_AWAKE_UNLOCK	(3)
+-#define INFRA_IRQ_CLEAR			(scpreg.scpsys + 0x0B18)
+-#define SCP_SYS_INFRA_MON		(scpreg.scpsys + 0x0D50)
++#define INFRA_IRQ_CLEAR			0x0B18
++#define SCP_SYS_INFRA_MON		0x0D50
+ 
+ #endif
+diff --git a/drivers/misc/mediatek/sensor/2.0/core/hf_manager.c b/drivers/misc/mediatek/sensor/2.0/core/hf_manager.c
+index ced0f99..5353837 100644
+--- a/drivers/misc/mediatek/sensor/2.0/core/hf_manager.c
++++ b/drivers/misc/mediatek/sensor/2.0/core/hf_manager.c
+@@ -42,6 +42,7 @@ static const struct coordinate coordinates[] = {
+ static int hf_manager_major;
+ static struct class *hf_manager_class;
+ static uint8_t hf_manager_debug_sensor_type;
++static struct proc_dir_entry *hf_manager_proc;
+ 
+ static DECLARE_BITMAP(sensor_list_bitmap, SENSOR_TYPE_SENSOR_MAX);
+ static struct hf_core hfcore;
+@@ -294,7 +295,6 @@ int hf_manager_create(struct hf_device *device)
+ 	int i = 0, err = 0;
+ 	uint32_t gain = 0;
+ 	struct hf_manager *manager = NULL;
+-	struct sched_param param = { .sched_priority = MAX_RT_PRIO / 2 };
+ 
+ 	if (!device || !device->dev_name ||
+ 			!device->support_list || !device->support_size)
+@@ -315,9 +315,8 @@ int hf_manager_create(struct hf_device *device)
+ 	clear_bit(HF_MANAGER_IO_READY, &manager->flags);
+ 
+ 	if (device->device_poll == HF_DEVICE_IO_POLLING) {
+-		hrtimer_init(&manager->io_poll_timer,
++		hrtimer_setup(&manager->io_poll_timer, hf_manager_io_poll,
+ 			CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-		manager->io_poll_timer.function = hf_manager_io_poll;
+ 	} else if (device->device_poll == HF_DEVICE_IO_INTERRUPT) {
+ 		manager->interrupt = hf_manager_io_interrupt;
+ 	}
+@@ -338,8 +337,7 @@ int hf_manager_create(struct hf_device *device)
+ 				manager->kworker = NULL;
+ 				goto out_err;
+ 			}
+-			sched_setscheduler_nocheck(manager->kworker->task,
+-				SCHED_FIFO, &param);
++			sched_set_fifo(manager->kworker->task);
+ 		}
+ 	}
+ 
+@@ -1177,7 +1175,7 @@ struct hf_client *hf_client_create(void)
+ 		goto err_out;
+ 
+ 	/* record process id and thread id for debug */
+-	strlcpy(client->proc_comm, current->comm, sizeof(client->proc_comm));
++	strscpy(client->proc_comm, current->comm, sizeof(client->proc_comm));
+ 	client->leader_pid = current->group_leader->pid;
+ 	client->pid = current->pid;
+ 	client->core = &hfcore;
+@@ -1716,7 +1714,6 @@ static int __init hf_manager_init(void)
+ {
+ 	int ret;
+ 	struct device *dev;
+-	struct sched_param param = { .sched_priority = MAX_RT_PRIO / 2 };
+ 
+ 	init_hf_core(&hfcore);
+ 
+@@ -1727,7 +1724,7 @@ static int __init hf_manager_init(void)
+ 		goto err_exit;
+ 	}
+ 
+-	hf_manager_class = class_create(THIS_MODULE, "hf_manager");
++	hf_manager_class = class_create("hf_manager");
+ 	if (IS_ERR(hf_manager_class)) {
+ 		pr_err("Failed to create class\n");
+ 		ret = PTR_ERR(hf_manager_class);
+@@ -1742,8 +1739,9 @@ static int __init hf_manager_init(void)
+ 		goto err_class;
+ 	}
+ 
+-	if (!proc_create_data("hf_manager", 0600, NULL,
+-			&hf_manager_proc_fops, &hfcore))
++	hf_manager_proc = proc_create_data("hf_manager", 0600, NULL,
++			&hf_manager_proc_fops, &hfcore);
++	if (!hf_manager_proc)
+ 		pr_err("Failed to create proc\n");
+ 
+ 	hfcore.kworker = kthread_create_worker(0, "hf_manager");
+@@ -1753,10 +1751,11 @@ static int __init hf_manager_init(void)
+ 		hfcore.kworker = NULL;
+ 		goto err_device;
+ 	}
+-	sched_setscheduler_nocheck(hfcore.kworker->task, SCHED_FIFO, &param);
++	sched_set_fifo(hfcore.kworker->task);
+ 	return 0;
+ 
+ err_device:
++	proc_remove(hf_manager_proc);
+ 	device_destroy(hf_manager_class, MKDEV(hf_manager_major, 0));
+ err_class:
+ 	class_destroy(hf_manager_class);
+@@ -1769,6 +1768,7 @@ err_exit:
+ static void __exit hf_manager_exit(void)
+ {
+ 	kthread_destroy_worker(hfcore.kworker);
++	proc_remove(hf_manager_proc);
+ 	device_destroy(hf_manager_class, MKDEV(hf_manager_major, 0));
+ 	class_destroy(hf_manager_class);
+ 	unregister_chrdev(hf_manager_major, "hf_manager");
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/ipi_comm.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/ipi_comm.c
+index fa25944..a4e93b6 100644
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/ipi_comm.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/ipi_comm.c
+@@ -306,13 +306,23 @@ int ipi_comm_init(void)
+ 	}
+ 	ret = mtk_ipi_register(&scp_ipidev, IPI_IN_SENSOR_CTRL,
+ 		ipi_comm_ctrl_handler, NULL, ctrl_payload);
+-	if (ret < 0)
++	if (ret < 0) {
+ 		pr_err("register ipi %u fail %d\n", IPI_IN_SENSOR_CTRL, ret);
++		goto err_workqueue;
++	}
+ 	ret = mtk_ipi_register(&scp_ipidev, IPI_IN_SENSOR_NOTIFY,
+ 		ipi_comm_notify_handler, NULL, notify_payload);
+-	if (ret < 0)
++	if (ret < 0) {
+ 		pr_err("register ipi %u fail %d\n", IPI_IN_SENSOR_NOTIFY, ret);
++		mtk_ipi_unregister(&scp_ipidev, IPI_IN_SENSOR_CTRL);
++		goto err_workqueue;
++	}
+ 	return 0;
++
++err_workqueue:
++	destroy_workqueue(controller.workqueue);
++	controller.workqueue = NULL;
++	return ret;
+ }
+ 
+ void ipi_comm_exit(void)
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/ready.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/ready.c
+index ff5b2c6..f5282f3 100644
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/ready.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/ready.c
+@@ -122,8 +122,8 @@ static void sensor_rescure_work_fn(struct work_struct *work)
+ 
+ 	spin_lock_irqsave(&sensor_ready_lock, flags);
+ 	if (scp_platform_ready && !scp_sensor_ready) {
+-		pr_alert("rescure sensor by scp reset due to no ready ack\n");
+-		scp_wdt_reset(0);
++		pr_err("sensor firmware did not acknowledge host readiness; "
++		       "leaving shared SCP running\n");
+ 	}
+ 	spin_unlock_irqrestore(&sensor_ready_lock, flags);
+ }
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/sensor_comm.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/sensor_comm.c
+index 7e992f1..f044b2d 100644
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/sensor_comm.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/sensor_comm.c
+@@ -217,8 +217,12 @@ static struct notifier_block sensor_comm_ready_notifier = {
+ 
+ int sensor_comm_init(void)
+ {
++	int ret;
++
+ 	sensor_comm_sequence = 0;
+-	ipi_comm_init();
++	ret = ipi_comm_init();
++	if (ret)
++		return ret;
+ 	ipi_comm_notify_handler_register(sensor_comm_notify_handler);
+ 	sensor_ready_notifier_chain_register(&sensor_comm_ready_notifier);
+ 	return 0;
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/share_memory.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/share_memory.c
+index 9f8c86c..691e23f 100644
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/share_memory.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/share_memory.c
+@@ -278,7 +278,12 @@ int share_mem_init(struct share_mem *shm, struct share_mem_config *cfg)
+ {
+ 	int ret = 0;
+ 
+-	if (!shm->name || !shm->item_size)
++	if (!shm || !cfg || !cfg->base || !shm->name || !shm->item_size)
++		return -EINVAL;
++
++	if (cfg->buffer_size <= offsetof(struct share_mem_base, data) ||
++	    cfg->buffer_size - offsetof(struct share_mem_base, data) <
++			shm->item_size)
+ 		return -EINVAL;
+ 
+ 	mutex_init(&shm->lock);
+@@ -372,13 +377,13 @@ int share_mem_config(void)
+ 		if (usage->payload_type >= MAX_SHARE_MEM_PAYLOAD_TYPE) {
+ 			pr_err("payload type %u invalid index %u\n",
+ 				usage->payload_type, i);
+-			BUG_ON(1);
++			return -EINVAL;
+ 		}
+ 		handle = &shm_handle[usage->payload_type];
+ 		if (!handle->handler) {
+ 			pr_err("payload type %u handler NULL index %u\n",
+ 				usage->payload_type, i);
+-			BUG_ON(1);
++			return -ENODEV;
+ 		}
+ 		memset(&cfg, 0, sizeof(cfg));
+ 		cfg.payload_type = usage->payload_type;
+@@ -386,10 +391,17 @@ int share_mem_config(void)
+ 			(void *)(long)scp_get_reserve_mem_virt(usage->id);
+ 		cfg.buffer_size =
+ 			(uint32_t)scp_get_reserve_mem_size(usage->id);
+-		BUG_ON(!cfg.base);
++		if (!cfg.base || !cfg.buffer_size) {
++			pr_err("payload type %u has no SCP reserved memory for id %d\n",
++			       usage->payload_type, usage->id);
++			return -ENODEV;
++		}
+ 		ret = handle->handler(&cfg, handle->private_data);
+-		if (ret < 0)
+-			continue;
++		if (ret < 0) {
++			pr_err("payload type %u setup failed %d\n",
++			       usage->payload_type, ret);
++			return ret;
++		}
+ 		usage->init_status = true;
+ 	}
+ 
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/timesync.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/timesync.c
+index 7ba2ce3..77e8cdb 100644
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/timesync.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/timesync.c
+@@ -211,7 +211,7 @@ void timesync_start(void)
+ 
+ void timesync_stop(void)
+ {
+-	del_timer_sync(&timesync_timer);
++	timer_delete_sync(&timesync_timer);
+ }
+ 
+ void timesync_resume(void)
+diff --git a/drivers/misc/mediatek/sensor/2.0/sensorhub/transceiver.c b/drivers/misc/mediatek/sensor/2.0/sensorhub/transceiver.c
+index 180c07c..2a721ab 100755
+--- a/drivers/misc/mediatek/sensor/2.0/sensorhub/transceiver.c
++++ b/drivers/misc/mediatek/sensor/2.0/sensorhub/transceiver.c
+@@ -68,6 +68,28 @@ struct transceiver_device {
+ };
+ 
+ static struct transceiver_device transceiver_dev;
++static bool firmware_ready;
++static unsigned int sensor_count;
++static unsigned int physical_sensor_mask;
++
++module_param_named(firmware_ready, firmware_ready, bool, 0444);
++MODULE_PARM_DESC(firmware_ready,
++		 "SCP sensor firmware handshake and inventory are ready");
++module_param_named(sensor_count, sensor_count, uint, 0444);
++MODULE_PARM_DESC(sensor_count,
++		 "Number of sensors reported by the SCP firmware inventory");
++module_param_named(physical_sensor_mask, physical_sensor_mask, uint, 0444);
++MODULE_PARM_DESC(physical_sensor_mask,
++		 "SCP inventory classes: bit0 accel, bit1 magnetic, bit2 gyro, "
++		 "bit3 light, bit4 proximity");
++
++static void transceiver_clear_inventory(void)
++{
++	WRITE_ONCE(firmware_ready, false);
++	WRITE_ONCE(sensor_count, 0);
++	WRITE_ONCE(physical_sensor_mask, 0);
++}
++
+ static DEFINE_RATELIMIT_STATE(ratelimit, 5 * HZ, 10);
+ DEFINE_SPINLOCK(transceiver_fifo_lock);
+ DECLARE_COMPLETION(transceiver_done);
+@@ -106,7 +128,7 @@ static void transceiver_notify_func(struct sensor_comm_notify *n,
+ 	spin_unlock(&transceiver_fifo_lock);
+ 	end_time = ktime_get_boottime_ns();
+ 	if (end_time - start_time > timeout_ns && __ratelimit(&ratelimit))
+-		printk_deferred("time monitor:%llu, %llu, %llu, %llu, %llu, %llu\n",
++		pr_warn("time monitor:%llu, %llu, %llu, %llu, %llu, %llu\n",
+ 			start_time, wait_spin_lock_end_time, timesync_end_time,
+ 			kfifo_end_time, complete_end_time, end_time);
+ }
+@@ -614,6 +636,9 @@ static int transceiver_comm_with(int sensor_type, int cmd,
+ 
+ 	ctrl_size = ipi_comm_size(sizeof(*ctrl) + length);
+ 	ctrl = kzalloc(ctrl_size, GFP_KERNEL);
++	if (!ctrl)
++		return -ENOMEM;
++
+ 	ctrl->sensor_type = sensor_type;
+ 	ctrl->command = cmd;
+ 	ctrl->length = length;
+@@ -832,6 +857,8 @@ static void transceiver_restore_sensor(struct transceiver_device *dev)
+ static int transceiver_create_manager(struct transceiver_device *dev)
+ {
+ 	int ret = 0;
++	unsigned int i;
++	unsigned int mask = 0;
+ 	struct hf_device *hf_dev = &dev->hf_dev;
+ 
+ 	memset(dev->support_list, 0, sizeof(dev->support_list));
+@@ -844,7 +871,39 @@ static int transceiver_create_manager(struct transceiver_device *dev)
+ 	/* refill support_list and support_size then create manager */
+ 	dev->hf_dev.support_list = dev->support_list;
+ 	dev->hf_dev.support_size = dev->support_size;
+-	return hf_manager_create(hf_dev);
++	ret = hf_manager_create(hf_dev);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < dev->support_size; i++) {
++		switch (dev->support_list[i].sensor_type) {
++		case SENSOR_TYPE_ACCELEROMETER:
++			mask |= 1U << 0;
++			break;
++		case SENSOR_TYPE_MAGNETIC_FIELD:
++			mask |= 1U << 1;
++			break;
++		case SENSOR_TYPE_GYROSCOPE:
++			mask |= 1U << 2;
++			break;
++		case SENSOR_TYPE_LIGHT:
++			mask |= 1U << 3;
++			break;
++		case SENSOR_TYPE_PROXIMITY:
++			mask |= 1U << 4;
++			break;
++		default:
++			break;
++		}
++		pr_info("firmware sensor %u: %s (%s), gain %u\n",
++			dev->support_list[i].sensor_type, dev->support_list[i].name,
++			dev->support_list[i].vendor, dev->support_list[i].gain);
++	}
++	WRITE_ONCE(physical_sensor_mask, mask);
++	WRITE_ONCE(sensor_count, dev->support_size);
++	WRITE_ONCE(firmware_ready, true);
++
++	return 0;
+ }
+ 
+ static void transceiver_destroy_manager(struct transceiver_device *dev)
+@@ -876,6 +935,8 @@ static void transceiver_sensor_bootup(struct transceiver_device *dev)
+ static int transceiver_ready_notifier_call(struct notifier_block *this,
+ 		unsigned long event, void *ptr)
+ {
++	transceiver_clear_inventory();
++
+ 	if (event)
+ 		transceiver_sensor_bootup(&transceiver_dev);
+ 
+@@ -947,7 +1008,6 @@ static int __init transceiver_init(void)
+ {
+ 	int ret = 0;
+ 	struct transceiver_device *dev = &transceiver_dev;
+-	struct sched_param param = { .sched_priority = MAX_RT_PRIO / 2 };
+ 
+ 	mutex_init(&dev->enable_lock);
+ 	mutex_init(&dev->flush_lock);
+@@ -981,7 +1041,7 @@ static int __init transceiver_init(void)
+ 	ret = hf_device_register(&dev->hf_dev);
+ 	if (ret < 0) {
+ 		pr_err("register hf device fail %d\n", ret);
+-		return ret;
++		goto out_wakeup;
+ 	}
+ 
+ 	ret = sensor_comm_init();
+@@ -1036,7 +1096,7 @@ static int __init transceiver_init(void)
+ 		pr_err("create thread fail %d\n", ret);
+ 		goto out_pm_notify;
+ 	}
+-	sched_setscheduler_nocheck(dev->task, SCHED_FIFO, &param);
++	sched_set_fifo(dev->task);
+ 
+ 	/*
+ 	 * NOTE: handler resgiter must before host ready to avoid lost
+@@ -1069,7 +1129,6 @@ static int __init transceiver_init(void)
+ 	return 0;
+ 
+ out_ready:
+-	host_ready_exit();
+ 	sensor_ready_notifier_chain_unregister(&transceiver_ready_notifier);
+ 	share_mem_config_handler_unregister(SHARE_MEM_SUPER_DATA_PAYLOAD_TYPE);
+ 	share_mem_config_handler_unregister(SHARE_MEM_DATA_PAYLOAD_TYPE);
+@@ -1095,6 +1154,9 @@ out_device:
+ 	hf_device_unregister(&dev->hf_dev);
+ 	wakeup_source_unregister(dev->wakeup_src);
+ 	return ret;
++out_wakeup:
++	wakeup_source_unregister(dev->wakeup_src);
++	return ret;
+ }
+ 
+ static void __exit transceiver_exit(void)
+diff --git a/drivers/rpmsg/Makefile b/drivers/rpmsg/Makefile
+index 36bfc72..232405b 100644
+--- a/drivers/rpmsg/Makefile
++++ b/drivers/rpmsg/Makefile
+@@ -1,5 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0
+ 
+ ccflags-y += -I$(srctree)/drivers/rpmsg
++ccflags-y += -include $(srctree)/include/linux/rpmsg.h
++ccflags-y += -include $(DEVICE_MODULES_PATH)/include/linux/rpmsg/mtk_rpmsg.h
+ 
+ obj-$(CONFIG_RPMSG_MTK)	+= mtk_rpmsg_mbox.o
+diff --git a/drivers/rpmsg/mtk_rpmsg_mbox.c b/drivers/rpmsg/mtk_rpmsg_mbox.c
+index 82ec9c5..a78d40c 100644
+--- a/drivers/rpmsg/mtk_rpmsg_mbox.c
++++ b/drivers/rpmsg/mtk_rpmsg_mbox.c
+@@ -10,6 +10,7 @@
+ #include <linux/of.h>
+ #include <linux/slab.h>
+ #include <linux/module.h>
++#include <linux/string.h>
+ 
+ #include "rpmsg_internal.h"
+ #include <linux/soc/mediatek/mtk-mbox.h>
+@@ -132,7 +133,7 @@ mtk_rpmsg_create_channel(struct mtk_rpmsg_device *mdev, u32 chan_id, char *name)
+ 	mbdev = mdev->mbdev;
+ 	spin_lock_init(&mchan->channel_lock);
+ 	mchan->info.src = chan_id;
+-	strlcpy(mchan->info.name, name, RPMSG_NAME_SIZE);
++	strscpy(mchan->info.name, name, RPMSG_NAME_SIZE);
+ 
+ 	count = mbdev->recv_count;
+ 	for (i = 0; i < count; ++i) {
+diff --git a/drivers/soc/mediatek/Makefile b/drivers/soc/mediatek/Makefile
+index 2e4f66d..c645668 100644
+--- a/drivers/soc/mediatek/Makefile
++++ b/drivers/soc/mediatek/Makefile
+@@ -6,6 +6,8 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/vcp/rv/
+ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmdvfs/
+ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3/
+ ccflags-y += -I$(srctree)/drivers/soc/mediatek/
++CFLAGS_mtk_tinysys_ipi.o += -include $(srctree)/include/linux/rpmsg.h
++CFLAGS_mtk_tinysys_ipi.o += -include $(DEVICE_MODULES_PATH)/include/linux/rpmsg/mtk_rpmsg.h
+ obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o
+ obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o mtk-dvfsrc-start.o
+ obj-$(CONFIG_MTK_IPI) += mtk_tinysys_ipi.o
+diff --git a/include/trace/events/mbox.h b/include/trace/events/mbox.h
+index 6828299..563a07e 100644
+--- a/include/trace/events/mbox.h
++++ b/include/trace/events/mbox.h
+@@ -23,7 +23,7 @@ TRACE_EVENT(mtk_mbox_isr_entry,
+ 	),
+ 
+ 	TP_fast_assign(
+-		__assign_str(name, name);
++		__assign_str(name);
+ 		__entry->irq_status = irq_status;
+ 	),
+ 
+@@ -42,7 +42,7 @@ TRACE_EVENT(mtk_mbox_isr_exit,
+ 	),
+ 
+ 	TP_fast_assign(
+-		__assign_str(name, name);
++		__assign_str(name);
+ 		__entry->irq_status = irq_status;
+ 	),
+ 
+@@ -62,7 +62,7 @@ TRACE_EVENT(mtk_mbox_polling,
+ 	),
+ 
+ 	TP_fast_assign(
+-		__assign_str(name, name);
++		__assign_str(name);
+ 		__entry->irq_status = irq_status;
+ 		__entry->recv_pin_index = recv_pin_index;
+ 	),

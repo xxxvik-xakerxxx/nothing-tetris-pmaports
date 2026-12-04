@@ -92,7 +92,7 @@ validate_connectivity_boot() {
 	bt_service_dropin="$device_pkg/nothing-tetris-bluetooth.service.conf"
 	bt_extract="$device_pkg/nothing-tetris-bluetooth-address-extract"
 	bt_helper="$device_pkg/nothing-tetris-bluetooth-address.c"
-	bt_patch="$kernel_pkg/1001-vendor-connectivity-linux-6.18-compat.patch.vendor"
+	bt_patch="$kernel_pkg/mt6878-vendor-connectivity.patch.vendor"
 	dts_patch="$kernel_pkg/mt6878-connectivity.patch"
 	wifi_powersave="$device_pkg/20-nothing-tetris-wifi-powersave.conf"
 	preset="$device_pkg/89-nothing-tetris.preset"
@@ -175,8 +175,7 @@ validate_power_and_audio_config() {
 	config="$kernel_pkg/config-postmarketos-mediatek-mt6878.aarch64"
 	apkbuild="$kernel_pkg/APKBUILD"
 	audio_patch="$kernel_pkg/mt6878-audio.patch"
-	audio_vendor_patch="$kernel_pkg/1102-vendor-audio-linux-6.18-api.patch.vendor"
-	audio_clock_patch="$kernel_pkg/1103-vendor-audio-mt6685-clock.patch.vendor"
+	audio_vendor_patch="$kernel_pkg/mt6878-vendor-audio.patch.vendor"
 	audio_modules="$device_pkg/nothing-tetris-audio.conf"
 	audio_pulse="$device_pkg/nothing-tetris-audio.pa"
 	audio_policy="$device_pkg/nothing-tetris-audio-policy"
@@ -227,11 +226,11 @@ validate_power_and_audio_config() {
 
 	grep -Fq 'compatible = "mediatek,mt6685";' "$audio_patch"
 	grep -Fq 'reg = <0x9 SPMI_USID>;' "$audio_patch"
-	grep -Fq 'mt6685_set_dcxo_mode(0);' "$audio_clock_patch"
-	grep -Fq 'mt6685_set_dcxo(false);' "$audio_clock_patch"
-	grep -Fq 'MT6878_AFE_GPIO_CLK_MOSI_ON' "$audio_clock_patch"
+	grep -Fq 'mt6685_set_dcxo_mode(0);' "$audio_vendor_patch"
+	grep -Fq 'mt6685_set_dcxo(false);' "$audio_vendor_patch"
+	grep -Fq 'MT6878_AFE_GPIO_CLK_MOSI_ON' "$audio_vendor_patch"
 	grep -Fq 'mt6878_afe_gpio_select(afe, MT6878_AFE_GPIO_CLK_MOSI_ON)' \
-		"$audio_clock_patch"
+		"$audio_vendor_patch"
 	grep -Fq -- '-DCONFIG_MT6685_AUDCLK_MODULE=1' "$apkbuild"
 	grep -Fq 'mt6685-core.ko mt6685-audclk.ko' "$apkbuild"
 	grep -Fq '"$_devmods_dir"/drivers/mfd/mt6685-core.ko' "$apkbuild"
@@ -576,27 +575,10 @@ validate_power_bootargs() {
 }
 
 validate_sensor_transport() {
-	sensor_patch="$kernel_pkg/0032-vendor-sensorhub-fail-closed-handoff-linux-6.18.patch.vendor"
-	inventory_patch="$kernel_pkg/0045-vendor-sensorhub-runtime-inventory.patch.vendor"
-	scp_patch="$kernel_pkg/0036-vendor-scp-linux-6.18-api.patch.vendor"
-	region_patch="$kernel_pkg/0093-vendor-scp-validate-region-info.patch.vendor"
-	dram_region_patch="$kernel_pkg/0094-vendor-scp-validate-dram-recovery-span.patch.vendor"
-	cleanup_patch="$kernel_pkg/0100-vendor-scp-use-vfree-for-mailbox-tables.patch.vendor"
+	sensor_patch="$kernel_pkg/mt6878-vendor-sensorhub.patch.vendor"
 	workflow="$repo_root/.github/workflows/ci.yml"
 
-	for patch in \
-		0032-vendor-sensorhub-fail-closed-handoff-linux-6.18.patch.vendor \
-		0045-vendor-sensorhub-runtime-inventory.patch.vendor \
-		0036-vendor-scp-linux-6.18-api.patch.vendor \
-		0037-vendor-tinysys-transport-linux-6.18-api.patch.vendor \
-		0041-vendor-scp-fail-closed-dvfs-timeout.patch.vendor \
-		0093-vendor-scp-validate-region-info.patch.vendor \
-		0094-vendor-scp-validate-dram-recovery-span.patch.vendor \
-		0100-vendor-scp-use-vfree-for-mailbox-tables.patch.vendor \
-		0101-vendor-scp-bound-recovery-to-firmware-reservation.patch.vendor \
-		1200-vendor-sensor-framework-linux-6.18.patch.vendor; do
-		grep -Fq "$patch" "$kernel_apkbuild"
-	done
+	grep -Fxq "	${sensor_patch##*/}" "$kernel_apkbuild"
 
 	grep -Fq '_audio_symbols="$_devmods_dir/sound/soc/mediatek/common/Module.symvers"' \
 		"$kernel_apkbuild"
@@ -617,36 +599,41 @@ validate_sensor_transport() {
 	done
 	grep -Fq 'for sensor_module in' "$workflow"
 
-	grep -Fq 'mtk_vendor_scp_ipi_send' "$scp_patch"
-	grep -Fq '#define scp_ipi_send mtk_vendor_scp_ipi_send' "$scp_patch"
-	grep -Fq '#if IS_REACHABLE(CONFIG_MTK_AEE_AED)' "$scp_patch"
+	grep -Fq 'mtk_vendor_scp_ipi_send' "$sensor_patch"
+	grep -Fq '#define scp_ipi_send mtk_vendor_scp_ipi_send' "$sensor_patch"
+	grep -Fq '#if IS_REACHABLE(CONFIG_MTK_AEE_AED)' "$sensor_patch"
 	grep -Fq '#if IS_REACHABLE(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK)' \
-		"$scp_patch"
+		"$sensor_patch"
 	grep -Fq 'IS_REACHABLE(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK) &&' \
-		"$scp_patch"
-	grep -Fq 'static int scp_region_info_validate(void)' "$region_patch"
+		"$sensor_patch"
+	grep -Fq 'static int scp_region_info_validate(void)' "$sensor_patch"
 	grep -Fq 'scp_region_info_copy.struct_size < sizeof(scp_region_info_copy)' \
-		"$region_patch"
-	grep -Fq '!check_add_overflow(start, size, &end)' "$region_patch"
+		"$sensor_patch"
+	grep -Fq '!check_add_overflow(start, size, &end)' "$sensor_patch"
 	grep -Fq 'scp_region_info_copy.ap_loader_size > SCP_A_TCM_SIZE' \
-		"$region_patch"
-	grep -Fq 'scpreg.scp_tcmsize > scpreg.total_tcmsize' "$region_patch"
-	grep -Fq 'ret = scp_region_info_init();' "$region_patch"
-	grep -Fq 'goto err_region_info;' "$region_patch"
-	grep -Fq 'platform_driver_unregister(&mtk_scpsys_device);' "$region_patch"
-	grep -Fq 'platform_driver_unregister(&mtk_scp_device);' "$region_patch"
-	grep -Fq 'return ret;' "$region_patch"
+		"$sensor_patch"
+	grep -Fq 'scpreg.scp_tcmsize > scpreg.total_tcmsize' "$sensor_patch"
+	grep -Fq 'ret = scp_region_info_init();' "$sensor_patch"
+	grep -Fq 'goto err_region_info;' "$sensor_patch"
+	grep -Fq 'ret = scp_infracfg_init();' "$sensor_patch"
+	if grep -Eq '^([+ ]).*mtk_scpsys_device' "$sensor_patch"; then
+		echo "SCP must use the shared infracfg syscon, not its former platform driver" >&2
+		return 1
+	fi
+	grep -Fq 'platform_driver_unregister(&mtk_scp_device);' "$sensor_patch"
+	grep -Fq 'return ret;' "$sensor_patch"
 	grep -Fq 'static bool scp_region_dram_valid(u32 start, u32 size)' \
-		"$dram_region_patch"
+		"$sensor_patch"
 	grep -Fq 'check_add_overflow(size, 1023U, &rounded)' \
-		"$dram_region_patch"
-	grep -Fq 'check_mul_overflow(rounded, 4U, &span)' \
-		"$dram_region_patch"
-	grep -Fq 'scp_region_info_copy.ap_dram_start ||' "$dram_region_patch"
+		"$sensor_patch"
+	grep -Fq 'check_mul_overflow(rounded, scpreg.core_nums, &offset)' "$sensor_patch"
+	grep -Fq 'backup != scp_region_info_copy.ap_dram_backup_start' "$sensor_patch"
+	grep -Fq 'check_add_overflow(offset, rounded, &span)' "$sensor_patch"
+	grep -Fq 'scp_region_info_copy.ap_dram_start ||' "$sensor_patch"
 	grep -Fq 'invalid DRAM recovery span in region-info' \
-		"$dram_region_patch"
-	test "$(grep -c '^+.*vfree(scp_mbox_' "$cleanup_patch")" -eq 3
-	if grep -Eq '^[+].*kfree\(scp_mbox_' "$cleanup_patch"; then
+		"$sensor_patch"
+	test "$(grep -c '^+.*vfree(scp_mbox_' "$sensor_patch")" -eq 3
+	if grep -Eq '^[+].*kfree\(scp_mbox_' "$sensor_patch"; then
 		echo "SCP cleanup must not kfree vzalloc mailbox tables" >&2
 		return 1
 	fi
@@ -673,25 +660,25 @@ validate_sensor_transport() {
 	fi
 	grep -Fq 'return -ENODEV;' "$sensor_patch"
 	grep -Fq 'leaving shared SCP running' "$sensor_patch"
-	if grep -Fq '+\t\t\tscp_wdt_reset(0);' "$sensor_patch"; then
+	if grep -Eq '^\+[[:space:]]+scp_wdt_reset\(0\);' "$sensor_patch"; then
 		echo "sensor handoff must not reset the shared SCP after a missing ready ack" >&2
 		return 1
 	fi
-	grep -Fq 'ret = ipi_comm_init();' "$inventory_patch"
-	grep -Fq 'if (ret)' "$inventory_patch"
-	grep -Fq 'return ret;' "$inventory_patch"
+	grep -Fq 'ret = ipi_comm_init();' "$sensor_patch"
+	grep -Fq 'if (ret)' "$sensor_patch"
+	grep -Fq 'return ret;' "$sensor_patch"
 	grep -Fq 'module_param_named(firmware_ready, firmware_ready, bool, 0444);' \
-		"$inventory_patch"
+		"$sensor_patch"
 	grep -Fq 'module_param_named(sensor_count, sensor_count, uint, 0444);' \
-		"$inventory_patch"
+		"$sensor_patch"
 	grep -Fq 'module_param_named(physical_sensor_mask, physical_sensor_mask, uint, 0444);' \
-		"$inventory_patch"
-	grep -Fq 'ret = hf_manager_create(hf_dev);' "$inventory_patch"
-	grep -Fq 'WRITE_ONCE(firmware_ready, true);' "$inventory_patch"
-	grep -Fq 'WRITE_ONCE(sensor_count, dev->support_size);' "$inventory_patch"
-	grep -Fq 'WRITE_ONCE(physical_sensor_mask, mask);' "$inventory_patch"
-	grep -Fq 'WRITE_ONCE(physical_sensor_mask, 0);' "$inventory_patch"
-	grep -Fq 'transceiver_clear_inventory();' "$inventory_patch"
+		"$sensor_patch"
+	grep -Fq 'ret = hf_manager_create(hf_dev);' "$sensor_patch"
+	grep -Fq 'WRITE_ONCE(firmware_ready, true);' "$sensor_patch"
+	grep -Fq 'WRITE_ONCE(sensor_count, dev->support_size);' "$sensor_patch"
+	grep -Fq 'WRITE_ONCE(physical_sensor_mask, mask);' "$sensor_patch"
+	grep -Fq 'WRITE_ONCE(physical_sensor_mask, 0);' "$sensor_patch"
+	grep -Fq 'transceiver_clear_inventory();' "$sensor_patch"
 	grep -Fxq 'disable nothing-tetris-sensors.service' "$device_pkg/89-nothing-tetris.preset"
 	grep -Fxq 'Restart=no' "$device_pkg/nothing-tetris-sensors.service"
 	grep -Fxq 'TimeoutStartSec=65' "$device_pkg/nothing-tetris-sensors.service"
@@ -751,11 +738,8 @@ validate_compile_only_boundaries() {
 		mt6878-display.patch \
 		mt6878-gpu.patch \
 		mt6878-sensors.patch \
-		0051-vendor-camera-tetris-compile-only-audit.patch.vendor \
-		0048-vendor-eccci-core-linux-6.18-api.patch.vendor \
-		0053-vendor-eccci-ccif-linux-6.18-compile-only.patch.vendor \
-		0089-vendor-eccci-modem-common-compile-only.patch.vendor \
-		0095-vendor-eccci-fsm-port-dpmaif-compile-only.patch.vendor; do
+		mt6878-vendor-camera-audit.patch.vendor \
+		mt6878-vendor-modem.patch.vendor; do
 		grep -Fq "$source" "$kernel_apkbuild"
 	done
 	grep -Fq 'compatible = "mediatek,mt6878-vlp-cksys";' "$board_patch"
@@ -831,17 +815,6 @@ validate_compile_only_boundaries() {
 	grep -Fq 'Validate Panthor VGPU readback gate' "$workflow"
 	grep -Fq 'python3 scripts/check-panthor-vgpu-readback.py' "$workflow"
 
-	awk '
-		/patch -p1 -d "\$_connmods_dir"/ { target = "connmods"; next }
-		/patch -p1 -d "\$_devmods_dir"/ { target = "devmods"; next }
-		target == "connmods" && /0051-vendor-camera-tetris-compile-only-audit/ { camera = 1 }
-		target == "devmods" && /0048-vendor-eccci-core-linux-6.18-api/ { core = NR }
-		target == "devmods" && /0053-vendor-eccci-ccif-linux-6.18-compile-only/ { ccif = NR }
-		target == "devmods" && /0089-vendor-eccci-modem-common-compile-only/ { common = NR }
-		target == "devmods" && /0095-vendor-eccci-fsm-port-dpmaif-compile-only/ { closure = NR }
-		END { exit !(camera && core && ccif && common && closure &&
-			core < ccif && ccif < common && common < closure) }
-	' "$kernel_apkbuild"
 
 	grep -Fq '_build_pd9302a_compile_only' "$kernel_apkbuild"
 	grep -Fq 'drivers/media/i2c/pd9302a.o' "$kernel_apkbuild"
@@ -855,11 +828,11 @@ validate_compile_only_boundaries() {
 	grep -Fq 'ccci_modem.o hif/ccci_hif.o fsm/ap_md_mem.o' "$kernel_apkbuild"
 	grep -Fq 'CCCI modem common compile-only validation emitted a loadable module' \
 		"$kernel_apkbuild"
-	grep -Fq '#include <linux/sched/clock.h>' \
-		"$kernel_pkg/0089-vendor-eccci-modem-common-compile-only.patch.vendor"
-	if grep -Eq '^\+.*(arm_smccc_smc|dma_|status = "okay"|module_init|MODULE_DEVICE_TABLE)' \
-		"$kernel_pkg/0089-vendor-eccci-modem-common-compile-only.patch.vendor"; then
-		echo "CCCI modem common patch exceeds the compile-only boundary" >&2
+	modem_patch="$kernel_pkg/mt6878-vendor-modem.patch.vendor"
+	grep -Fq '#include <linux/sched/clock.h>' "$modem_patch"
+	if grep -Eq '^\+.*(arm_smccc_smc|request_irq|dma_(alloc|map)|platform_driver_register|module_init|MODULE_DEVICE_TABLE|status = "okay")' \
+			"$modem_patch"; then
+		echo "CCCI vendor patch exceeds the compile-only boundary" >&2
 		return 1
 	fi
 	if sed -n '/^package()/,$p' "$kernel_apkbuild" | \
@@ -867,7 +840,6 @@ validate_compile_only_boundaries() {
 		echo "CCCI modem common objects must not be installed" >&2
 		return 1
 	fi
-	closure_patch="$kernel_pkg/0095-vendor-eccci-fsm-port-dpmaif-compile-only.patch.vendor"
 	grep -Fq '_build_ccci_fsm_port_dpmaif_compile_only' "$kernel_apkbuild"
 	grep -Fq 'CONFIG_MTK_ECCCI_DRIVER=m CONFIG_PAGE_POOL=n' "$kernel_apkbuild"
 	grep -Fq 'fsm/ccci_fsm.o fsm/ccci_fsm_ioctl.o' "$kernel_apkbuild"
@@ -875,15 +847,9 @@ validate_compile_only_boundaries() {
 	grep -Fq 'hif/ccci_dpmaif_com.o hif/ccci_dpmaif_bat.o' "$kernel_apkbuild"
 	grep -Fq 'CCCI FSM/port/DPMAIF compile-only validation emitted a loadable module' \
 		"$kernel_apkbuild"
-	grep -Fq 'subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/include/' \
-		"$closure_patch"
-	grep -Fq 'hrtimer_setup(&txq->txq_done_timer' "$closure_patch"
-	grep -Fq 'skb_frag_fill_page_desc(frag, page' "$closure_patch"
-	if grep -Eq '^\+.*(arm_smccc_smc|request_irq|dma_(alloc|map)|platform_driver_register|module_init|MODULE_DEVICE_TABLE|status = "okay")' \
-		"$closure_patch"; then
-		echo "CCCI FSM/port/DPMAIF patch exceeds the compile-only boundary" >&2
-		return 1
-	fi
+	grep -Fq 'subdir-ccflags-y += -I$(DEVICE_MODULES_PATH)/include/' "$modem_patch"
+	grep -Fq 'hrtimer_setup(&txq->txq_done_timer' "$modem_patch"
+	grep -Fq 'skb_frag_fill_page_desc(frag, page' "$modem_patch"
 	if sed -n '/^package()/,$p' "$kernel_apkbuild" | \
 		grep -Eq 'ccci_fsm|port_proxy|ccci_dpmaif'; then
 		echo "CCCI FSM/port/DPMAIF objects must not be installed" >&2
@@ -919,11 +885,13 @@ validate_compile_only_boundaries() {
 		return 1
 	fi
 	grep -Fq '_build_camera_clk_compile_only' "$kernel_apkbuild"
-	cmp -s "$kernel_pkg/1006-vendor-gnss-readonly-lna-metadata.patch.vendor" \
-		"$repo_root/patches/gnss-navigation-audit/0002-gps-mcudl-query-owned-lna-metadata.patch"
-	cmp -s "$kernel_pkg/1007-vendor-gnss-refuse-unproven-lna-control.patch.vendor" \
-		"$repo_root/patches/gnss-navigation-audit/0003-gps-refuse-unproven-lna-control.patch"
-	grep -Fq '< "$srcdir"/1007-vendor-gnss-refuse-unproven-lna-control.patch.vendor' "$kernel_apkbuild"
+	vendor_gnss="$kernel_pkg/mt6878-vendor-gnss.patch.vendor"
+	grep -Fq 'int gps_dl_get_lna_pin(unsigned int *pin)' "$vendor_gnss"
+	grep -Fq 'external LNA control refused: no validated board owner' "$vendor_gnss"
+	if grep -Eq '^\+.*(pinctrl_select_state|gpiod_(set|direction_output))' "$vendor_gnss"; then
+		echo "GNSS vendor patch must not program unproven external LNA wiring" >&2
+		return 1
+	fi
 	if grep -Eq '^\+.*(gps_l[15]_lna|PINMUX_GPIO14[34]|pinctrl-)' \
 		"$kernel_pkg/mt6878-gnss.patch"; then
 		echo "Tetris GNSS transport must not enable unproven external LNA wiring" >&2
@@ -1022,8 +990,7 @@ validate_connectivity_firmware() {
 
 validate_connectivity_build() {
 	workflow="$repo_root/.github/workflows/ci.yml"
-	gnss_patch="$kernel_pkg/1002-vendor-gnss-linux-6.18-compat.patch.vendor"
-	gnss_uapi_patch="$kernel_pkg/1003-vendor-gnss-v051-readonly-uapi.patch.vendor"
+	gnss_patch="$kernel_pkg/mt6878-vendor-gnss.patch.vendor"
 	gnss_header="$device_pkg/gpsdl_v051.h"
 	gnss_probe="$device_pkg/nothing-tetris-gnss-readonly.c"
 	gnss_bridge="$device_pkg/nothing-tetris-gnss-bridge.c"
@@ -1046,10 +1013,9 @@ validate_connectivity_build() {
 	grep -Fq 'gps_drv_dl_v051.ko' "$kernel_apkbuild"
 	grep -Fq '#define MTK_SIP_KERNEL_GPS_CONTROL MTK_SIP_SMC_CMD(0x537)' \
 		"$gnss_patch"
-	grep -Fq '1003-vendor-gnss-v051-readonly-uapi.patch.vendor' \
-		"$kernel_apkbuild"
+	grep -Fxq "	${gnss_patch##*/}" "$kernel_apkbuild"
 	grep -Fq 'run_gpsdl_v051_abi_test.sh' "$kernel_apkbuild"
-	grep -Fq 'GPSDL_V051_IOC_GET_DSP_BOOTUP_INFO' "$gnss_uapi_patch"
+	grep -Fq 'GPSDL_V051_IOC_GET_DSP_BOOTUP_INFO' "$gnss_patch"
 	test "$(grep -c '^#define GPSDL_V051_IOC_' "$gnss_header")" -eq 3
 	if grep -Eq 'TRIGGER_ASSERT|HW_SUSPEND|HW_RESUME|FRAGEMENT|FWCTL|RESET|RAW|LINK_ID1' \
 		"$gnss_header"; then

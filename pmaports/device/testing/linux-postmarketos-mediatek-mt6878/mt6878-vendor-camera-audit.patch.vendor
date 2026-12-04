@@ -1,6 +1,9 @@
+Subject: [PATCH] mt6878: Add the compile-only camera inventory without a runtime driver.
+---
+
 diff --git a/mtkcam/tetris-audit/Makefile b/mtkcam/tetris-audit/Makefile
 new file mode 100644
-index 0000000..1ca53c3
+index 0000000..74bf29a
 --- /dev/null
 +++ b/mtkcam/tetris-audit/Makefile
 @@ -0,0 +1,6 @@
@@ -12,7 +15,7 @@ index 0000000..1ca53c3
 +	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/imgsensor/inc
 diff --git a/mtkcam/tetris-audit/tetris-camera-audit.c b/mtkcam/tetris-audit/tetris-camera-audit.c
 new file mode 100644
-index 0000000..3757213
+index 0000000..24e7008
 --- /dev/null
 +++ b/mtkcam/tetris-audit/tetris-camera-audit.c
 @@ -0,0 +1,92 @@

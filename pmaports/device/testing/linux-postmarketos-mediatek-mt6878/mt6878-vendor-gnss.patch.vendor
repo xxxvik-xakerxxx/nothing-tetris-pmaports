@@ -1,0 +1,777 @@
+Subject: [PATCH] mt6878: Port the v051 GNSS data link with bounded reads, audited read-only UAPI and no unverified LNA control.
+---
+
+diff --git a/connectivity/gps/data_link/gps_each_link.c b/connectivity/gps/data_link/gps_each_link.c
+index 37d4ab5..4d145fc 100644
+--- a/connectivity/gps/data_link/gps_each_link.c
++++ b/connectivity/gps/data_link/gps_each_link.c
+@@ -693,6 +693,9 @@ int gps_each_link_read_with_timeout(enum gps_dl_link_id_enum link_id,
+ 
+ 			return data_len;
+ 		} else if (gdl_ret == GDL_FAIL_NODATA) {
++			if (timeout_usec == 0)
++				return -EAGAIN;
++
+ 			GDL_LOGXD_DRW(link_id, "gdl_dma_buf_get no data and wait");
+ #if (GPS_DL_NO_USE_IRQ == 1)
+ 			gdl_ret = gps_dl_hal_wait_and_handle_until_usrt_has_data(
+diff --git a/connectivity/gps/data_link/hal/gps_dsp_fsm.c b/connectivity/gps/data_link/hal/gps_dsp_fsm.c
+index 6f83061..bab64ce 100644
+--- a/connectivity/gps/data_link/hal/gps_dsp_fsm.c
++++ b/connectivity/gps/data_link/hal/gps_dsp_fsm.c
+@@ -338,11 +338,11 @@ void gps_dsp_fsm(enum gps_dsp_event_t evt, enum gps_dl_link_id_enum link_id)
+ 
+ _last_check:
+ 	if (abnormal_flag) {
+-		GDL_LOGXW_STA(link_id, "gps_dsp_fsm: old_st=%s, evt=%s, new_st=%s, is_err=%d",
++		GDL_LOGXW_STA(link_id, "gps_dsp_fsm: old_st=%s, evt=%s, new_st=%s, is_err=%d\n",
+ 			gps_dl_dsp_state_name(last_state), gps_dl_dsp_event_name(evt),
+ 			gps_dl_dsp_state_name(gps_dsp_state_get(link_id)), abnormal_flag);
+ 	} else {
+-		GDL_LOGXI_STA(link_id, "gps_dsp_fsm: old_st=%s, evt=%s, new_st=%s",
++		GDL_LOGXI_STA(link_id, "gps_dsp_fsm: old_st=%s, evt=%s, new_st=%s\n",
+ 			gps_dl_dsp_state_name(last_state), gps_dl_dsp_event_name(evt),
+ 			gps_dl_dsp_state_name(gps_dsp_state_get(link_id)));
+ 	}
+diff --git a/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c b/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c
+index ae0aba4..c757f06 100644
+--- a/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c
++++ b/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c
+@@ -10,7 +10,7 @@
+ #define GNSS_IMAGE_MAX_FRAGEMENT_NUM 256
+ 
+ bool gps_dl_hw_gps_get_bootup_info(enum gps_dl_link_id_enum link_id, bool is_cw_dsp,
+-		struct gps_dl_hw_mvcd_gps_bootup_info *bootup_info)
++		struct gpsdl_v051_bootup_info *bootup_info)
+ {
+ 	struct arm_smccc_res res;
+ 	enum gps_dl_hw_mvcd_dsp_type dsp_type;
+diff --git a/connectivity/gps/data_link/hw/gps_dl_hw_gps.c b/connectivity/gps/data_link/hw/gps_dl_hw_gps.c
+index bd1c965..09766d4 100644
+--- a/connectivity/gps/data_link/hw/gps_dl_hw_gps.c
++++ b/connectivity/gps/data_link/hw/gps_dl_hw_gps.c
+@@ -422,7 +422,7 @@ struct gps_dl_hw_pair_time_struct *gps_dl_hw_get_dsp_ms_counter(
+ }
+ 
+ bool gps_dl_hw_gps_get_bootup_info(enum gps_dl_link_id_enum link_id,
+-				bool is_cw_dsp, struct gps_dl_hw_mvcd_gps_bootup_info *bootup_info)
++				bool is_cw_dsp, struct gpsdl_v051_bootup_info *bootup_info)
+ {
+ 	GDL_LOGXE(link_id, "NOT SUPPORT ATF %d 0x%lx", is_cw_dsp, (unsigned long)bootup_info);
+ 	return false;
+diff --git a/connectivity/gps/data_link/hw/inc/gps_dl_hw_api.h b/connectivity/gps/data_link/hw/inc/gps_dl_hw_api.h
+index 9c07f82..0c90594 100644
+--- a/connectivity/gps/data_link/hw/inc/gps_dl_hw_api.h
++++ b/connectivity/gps/data_link/hw/inc/gps_dl_hw_api.h
+@@ -12,6 +12,7 @@
+ #include "gps_dl_hal_type.h"
+ #include "gps_dsp_fsm.h"
+ #include "gps_dl_hw_dep_api.h"
++#include "uapi/gpsdl_v051.h"
+ 
+ enum GDL_HW_RET {
+ 	HW_OKAY,        /* hw CRs access okay */
+@@ -109,14 +110,6 @@ struct gps_dl_hw_link_status_struct {
+ 	bool tx_dma_done;
+ };
+ 
+-struct gps_dl_hw_mvcd_gps_bootup_info {
+-	unsigned int code_size;
+-	unsigned int start_addr;
+-	unsigned int exec_addr;
+-	unsigned int cipher_key;
+-	unsigned int frag_num;
+-};
+-
+ void gps_dl_hw_get_link_status(
+ 	enum gps_dl_link_id_enum link_id, struct gps_dl_hw_link_status_struct *p);
+ 
+@@ -168,8 +161,7 @@ void gps_dl_hw_set_pta_blanking_parameter(bool use_direct_path);
+ 
+ unsigned int gps_dl_hw_get_mcub_a2d1_cfg(enum gps_dl_link_id_enum link_id, bool is_1byte_mode);
+ bool gps_dl_hw_gps_get_bootup_info(enum gps_dl_link_id_enum link_id,
+-	bool is_cw_dsp, struct gps_dl_hw_mvcd_gps_bootup_info *bootup_info);
++	bool is_cw_dsp, struct gpsdl_v051_bootup_info *bootup_info);
+ bool gps_dl_hw_gps_send_dsp_fragement_num(enum gps_dl_link_id_enum link_id, bool is_cw_dsp, unsigned int fragement_num);
+ 
+ #endif /* _GPS_DL_HW_API_H */
+-
+diff --git a/connectivity/gps/data_link/hw/inc/gps_dl_hw_atf.h b/connectivity/gps/data_link/hw/inc/gps_dl_hw_atf.h
+index d5bf70d..5922ea6 100644
+--- a/connectivity/gps/data_link/hw/inc/gps_dl_hw_atf.h
++++ b/connectivity/gps/data_link/hw/inc/gps_dl_hw_atf.h
+@@ -6,6 +6,10 @@
+ #include <linux/arm-smccc.h>
+ #include <linux/soc/mediatek/mtk_sip_svc.h>
+ 
++/* Exact Nothing OS 4.1 MT6878 GPS service ID; runtime support is gated. */
++#ifndef MTK_SIP_KERNEL_GPS_CONTROL
++#define MTK_SIP_KERNEL_GPS_CONTROL MTK_SIP_SMC_CMD(0x537)
++#endif
+ 
+ enum conn_smc_opid {
+ 	/* gps_hw_ops */
+diff --git a/connectivity/gps/data_link/lib/gps_dl_dma_buf.c b/connectivity/gps/data_link/lib/gps_dl_dma_buf.c
+index 9e8d120..7ce1627 100644
+--- a/connectivity/gps/data_link/lib/gps_dl_dma_buf.c
++++ b/connectivity/gps/data_link/lib/gps_dl_dma_buf.c
+@@ -285,13 +285,8 @@ enum GDL_RET_STATUS gdl_dma_buf_get(struct gps_dl_dma_buf *p_dma,
+ 	gdl_ret = gdl_dma_buf_entry_to_buf(p_entry, p_buf, buf_len, p_data_len);
+ 
+ 	if (GDL_OKAY != gdl_ret) {
+-		/* TODO: 210819: handling gdl_ret case to avoid FAIL_BUSY next time
+-		 * the cause is th buf_len < data_len
+-		 *
+-		 * directly set p_entry->read_index = p_entry->write_index may be not a good solution,
+-		 * due to it drops the data
+-		 *
+-		 */
++		/* Release the reader without consuming the failed entry. */
++		gdl_dma_buf_set_data_entry(p_dma, NULL);
+ 		return gdl_ret;
+ 	}
+ 
+diff --git a/connectivity/gps/data_link/linux/gps_dl_emi.c b/connectivity/gps/data_link/linux/gps_dl_emi.c
+index ae5a283..6706975 100644
+--- a/connectivity/gps/data_link/linux/gps_dl_emi.c
++++ b/connectivity/gps/data_link/linux/gps_dl_emi.c
+@@ -218,7 +218,7 @@ void gps_icap_probe(void)
+ 		goto err_out;
+ 	}
+ 
+-	gps_icap_dev_ptr->cls = class_create(THIS_MODULE, "gpsemi");
++	gps_icap_dev_ptr->cls = class_create("gpsemi");
+ 	if (IS_ERR(gps_icap_dev_ptr->cls)) {
+ 		GDL_LOGE("unable to create class, err = %d\n", (int)PTR_ERR(gps_icap_dev_ptr->cls));
+ 		goto err_out;
+diff --git a/connectivity/gps/data_link/linux/gps_dl_linux_clock_mng.c b/connectivity/gps/data_link/linux/gps_dl_linux_clock_mng.c
+index 9395c80..3b9c2aa 100644
+--- a/connectivity/gps/data_link/linux/gps_dl_linux_clock_mng.c
++++ b/connectivity/gps/data_link/linux/gps_dl_linux_clock_mng.c
+@@ -99,7 +99,7 @@ static int gps_dl_clock_mng_unregister_device(void)
+ int gps_dl_clock_mng_get_platform_clock(void)
+ {
+ 	struct regmap *map = gps_dl_clock_mng_get_regmap();
+-	int value = 0;
++	unsigned int value;
+ 	int retval = 0;
+ 
+ 	if (!map) {
+@@ -107,7 +107,11 @@ int gps_dl_clock_mng_get_platform_clock(void)
+ 		return -1;
+ 	}
+ 
+-	regmap_read(map, DCXO_DIGCLK_ELR, &value);
++	retval = regmap_read(map, DCXO_DIGCLK_ELR, &value);
++	if (retval) {
++		GDL_LOGE("failed to read platform clock: %d\n", retval);
++		return retval;
++	}
+ 	if (value & 0x1)
+ 		retval = 1; /*52M*/
+ 	else
+diff --git a/connectivity/gps/data_link/linux/gps_dl_linux_plat_drv.c b/connectivity/gps/data_link/linux/gps_dl_linux_plat_drv.c
+index 1eddedc..60ad213 100644
+--- a/connectivity/gps/data_link/linux/gps_dl_linux_plat_drv.c
++++ b/connectivity/gps/data_link/linux/gps_dl_linux_plat_drv.c
+@@ -7,6 +7,8 @@
+ 
+ #if GPS_DL_HAS_PLAT_DRV
+ #include <linux/pinctrl/consumer.h>
++#include <linux/mutex.h>
++#include "gps_dl_lna_metadata.h"
+ 
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+@@ -353,39 +355,130 @@ void gps_dl_pinctrl_context_init(void)
+ 
+ void gps_dl_lna_pin_ctrl(enum gps_dl_link_id_enum link_id, bool dsp_is_on, bool force_en)
+ {
+-	struct pinctrl_state *p_state = NULL;
+-	int ret;
+-
+ 	ASSERT_LINK_ID(link_id, GDL_VOIDF());
+ 
+-	if (GPS_DATA_LINK_ID0 == link_id) {
+-		if (dsp_is_on && force_en)
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L1_LNA_ENABLE];
+-		else if (dsp_is_on)
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L1_LNA_DSP_CTRL];
+-		else
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L1_LNA_DISABLE];
+-	}
++	/*
++	 * Named DT states and pin metadata do not prove Tetris board wiring.
++	 * Refuse enable, DSP handover and disable alike: all select pins.
++	 * No validated board owner exists in this source/stock profile.
++	 */
++	(void)dsp_is_on;
++	(void)force_en;
++	pr_warn_once("gps: external LNA control refused: no validated board owner\n");
++}
+ 
+-	if (GPS_DATA_LINK_ID1 == link_id) {
+-		if (dsp_is_on && force_en)
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L5_LNA_ENABLE];
+-		else if (dsp_is_on)
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L5_LNA_DSP_CTRL];
+-		else
+-			p_state = g_gps_dl_pinctrl_state_struct_list[GPS_DL_L5_LNA_DISABLE];
+-	}
++/* Cached metadata follows the existing singleton GPS platform owner. */
++static DEFINE_MUTEX(gps_dl_lna_metadata_lock);
++static struct device *gps_dl_lna_metadata_owner;
++/* Only driver-wide unregister can clear an ambiguous-owner latch. */
++static bool gps_dl_lna_metadata_conflict;
++static unsigned int gps_dl_lna_metadata_pin;
++static int gps_dl_lna_metadata_error = -ENODEV;
+ 
+-	if (p_state == NULL) {
+-		GDL_LOGXW(link_id, "on = %d, force = %d, state is null", dsp_is_on, force_en);
+-		return;
+-	}
++int gps_dl_get_lna_pin(unsigned int *pin)
++{
++	int ret;
+ 
+-	ret = pinctrl_select_state(g_gps_dl_pinctrl_ptr, p_state);
+-	if (ret != 0)
+-		GDL_LOGXW(link_id, "on = %d, force = %d, select ret = %d", dsp_is_on, force_en, ret);
+-	else
+-		GDL_LOGXD(link_id, "on = %d, force = %d, select ret = %d", dsp_is_on, force_en, ret);
++	if (!pin)
++		return -EINVAL;
++	mutex_lock(&gps_dl_lna_metadata_lock);
++	ret = gps_dl_lna_metadata_error;
++	if (!ret)
++		*pin = gps_dl_lna_metadata_pin;
++	mutex_unlock(&gps_dl_lna_metadata_lock);
++	return ret;
++}
++
++static int gps_dl_lna_metadata_read(struct device *dev, unsigned int *pin)
++{
++	struct device_node *state, *child;
++	char property[24];
++	unsigned int mux;
++	int index, count = 0, ret = -ENODATA;
++
++	if (!dev->of_node || !of_device_is_available(dev->of_node))
++		return -ENODEV;
++	if (!of_device_is_compatible(dev->of_node, "mediatek,mt6878-gps"))
++		return -EOPNOTSUPP;
++	if (IS_ERR_OR_NULL(g_gps_dl_pinctrl_ptr) ||
++	    !g_gps_dl_pinctrl_state_struct_list[GPS_DL_L1_LNA_DSP_CTRL])
++		return -ENODEV;
++	index = of_property_match_string(dev->of_node, "pinctrl-names",
++					"gps_l1_lna_dsp_ctrl");
++	if (index < 0)
++		return -ENODATA;
++	snprintf(property, sizeof(property), "pinctrl-%d", index);
++	if (of_property_count_u32_elems(dev->of_node, property) != 1)
++		return -EINVAL;
++	state = of_parse_phandle(dev->of_node, property, 0);
++	if (!state)
++		return -ENODATA;
++	if (!of_device_is_available(state) || !state->parent ||
++	    !of_device_is_available(state->parent) ||
++	    !of_device_is_compatible(state->parent, "mediatek,mt6878-pinctrl")) {
++		ret = -EINVAL;
++		goto out;
++	}
++	for_each_available_child_of_node(state, child) {
++		if (++count != 1 || of_property_count_u32_elems(child, "pinmux") != 1) {
++			ret = -EINVAL;
++			of_node_put(child);
++			goto out;
++		}
++		ret = of_property_read_u32(child, "pinmux", &mux);
++		if (!ret)
++			ret = gps_dl_lna_decode_pinmux(mux, pin);
++		if (ret) {
++			of_node_put(child);
++			goto out;
++		}
++	}
++out:
++	of_node_put(state);
++	return ret;
++}
++
++static void gps_dl_lna_metadata_init(struct device *dev)
++{
++	unsigned int pin = 0;
++	int ret = gps_dl_lna_metadata_read(dev, &pin);
++
++	mutex_lock(&gps_dl_lna_metadata_lock);
++	if (gps_dl_lna_metadata_owner && gps_dl_lna_metadata_owner != dev)
++		gps_dl_lna_metadata_conflict = true;
++	if (gps_dl_lna_metadata_conflict) {
++		ret = -EBUSY;
++		gps_dl_lna_metadata_error = ret;
++	} else {
++		gps_dl_lna_metadata_owner = dev;
++		gps_dl_lna_metadata_error = ret;
++		if (!ret)
++			gps_dl_lna_metadata_pin = pin;
++	}
++	mutex_unlock(&gps_dl_lna_metadata_lock);
++	if (ret)
++		GDL_LOGW_INI("LNA metadata unavailable: %d", ret);
++}
++
++static void gps_dl_lna_metadata_remove(struct device *dev)
++{
++	mutex_lock(&gps_dl_lna_metadata_lock);
++	if (gps_dl_lna_metadata_owner == dev) {
++		gps_dl_lna_metadata_error = gps_dl_lna_metadata_conflict ? -EBUSY : -ENODEV;
++		gps_dl_lna_metadata_owner = NULL;
++	}
++	mutex_unlock(&gps_dl_lna_metadata_lock);
++}
++
++/* Called only after platform_driver_unregister has removed every owner. */
++static void gps_dl_lna_metadata_reset(void)
++{
++	mutex_lock(&gps_dl_lna_metadata_lock);
++	gps_dl_lna_metadata_owner = NULL;
++	gps_dl_lna_metadata_conflict = false;
++	gps_dl_lna_metadata_error = -ENODEV;
++	gps_dl_lna_metadata_pin = 0;
++	mutex_unlock(&gps_dl_lna_metadata_lock);
+ }
+ 
+ bool gps_dl_get_iomem_by_name(struct platform_device *pdev, const char *p_name,
+@@ -570,6 +663,7 @@ static int gps_dl_probe(struct platform_device *pdev)
+ 		gps_dl_pinctrl_show_info();
+ 	}
+ 
++	gps_dl_lna_metadata_init(&pdev->dev);
+ 	GDL_LOGW_INI("do gps_dl_probe");
+ 	platform_set_drvdata(pdev, p_each_dev0);
+ 	p_each_dev0->private_data = (struct device *)&pdev->dev;
+@@ -580,14 +674,14 @@ static int gps_dl_probe(struct platform_device *pdev)
+ 	return 0;
+ }
+ 
+-static int gps_dl_remove(struct platform_device *pdev)
++static void gps_dl_remove(struct platform_device *pdev)
+ {
+ 	struct gps_each_device *p_each_dev = gps_dl_device_get(GPS_DATA_LINK_ID0);
+ 
++	gps_dl_lna_metadata_remove(&pdev->dev);
+ 	GDL_LOGW_INI("do gps_dl_remove");
+ 	platform_set_drvdata(pdev, NULL);
+ 	p_each_dev->private_data = NULL;
+-	return 0;
+ }
+ 
+ static int gps_dl_drv_suspend(struct device *dev)
+@@ -705,6 +799,7 @@ int gps_dl_linux_plat_drv_unregister(void)
+ #endif
+ 	driver_remove_file(&gps_dl_dev_drv.driver, &driver_attr_flag);
+ 	platform_driver_unregister(&gps_dl_dev_drv);
++	gps_dl_lna_metadata_reset();
+ 	gps_dl_wake_lock_deinit();
+ 
+ 	return 0;
+diff --git a/connectivity/gps/data_link/linux/gps_dl_osal.c b/connectivity/gps/data_link/linux/gps_dl_osal.c
+index e289af7..874676c 100644
+--- a/connectivity/gps/data_link/linux/gps_dl_osal.c
++++ b/connectivity/gps/data_link/linux/gps_dl_osal.c
+@@ -345,7 +345,7 @@ int gps_dl_osal_timer_stop(struct gps_dl_osal_timer *pTimer)
+ {
+ 	struct timer_list *timer = &pTimer->timer;
+ 
+-	del_timer(timer);
++	timer_delete(timer);
+ 	return 0;
+ }
+ 
+@@ -353,7 +353,7 @@ int gps_dl_osal_timer_stop_sync(struct gps_dl_osal_timer *pTimer)
+ {
+ 	struct timer_list *timer = &pTimer->timer;
+ 
+-	del_timer_sync(timer);
++	timer_delete_sync(timer);
+ 	return 0;
+ }
+ 
+diff --git a/connectivity/gps/data_link/linux/gps_each_device.c b/connectivity/gps/data_link/linux/gps_each_device.c
+index 125fa28..b06ad07 100644
+--- a/connectivity/gps/data_link/linux/gps_each_device.c
++++ b/connectivity/gps/data_link/linux/gps_each_device.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2019 - 2021 MediaTek Inc.
+  */
+ #include <asm/arch_timer.h>
++#include <linux/build_bug.h>
+ #include "gps_each_device.h"
+ #include "gps_each_link.h"
+ #include "gps_dsp_fsm.h"
+@@ -20,6 +21,9 @@
+ #include "gps_dl_linux_clock_mng.h"
+ #endif
+ 
++static_assert(sizeof(struct gpsdl_v051_boot_time) == 16);
++static_assert(sizeof(struct gpsdl_v051_bootup_info) == 20);
++
+ static ssize_t gps_each_device_read(struct file *filp,
+ 	char __user *buf, size_t count, loff_t *f_pos)
+ {
+@@ -30,7 +34,12 @@ static ssize_t gps_each_device_read(struct file *filp,
+ 	enum gps_dl_link_id_enum link_id;
+ 	bool print_log = false;
+ 
++	if (!count)
++		return 0;
++
+ 	dev = (struct gps_each_device *)filp->private_data;
++	if (count > sizeof(dev->i_buf))
++		count = sizeof(dev->i_buf);
+ 	pid = current->pid;
+ 	link_id = (enum gps_dl_link_id_enum)dev->index;
+ 
+@@ -43,7 +52,11 @@ static ssize_t gps_each_device_read(struct file *filp,
+ 	}
+ 	gps_each_link_rec_read(link_id, pid, count, DRW_ENTER);
+ 
+-	retlen = gps_each_link_read(link_id, &dev->i_buf[0], count);
++	if (filp->f_flags & O_NONBLOCK)
++		retlen = gps_each_link_read_with_timeout(link_id,
++			&dev->i_buf[0], count, 0, NULL);
++	else
++		retlen = gps_each_link_read(link_id, &dev->i_buf[0], count);
+ 	if (retlen > 0) {
+ 		retval = copy_to_user(buf, &dev->i_buf[0], retlen);
+ 		if (retval != 0) {
+@@ -225,7 +238,7 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+ #define GPSDL_IOC_RTC_FLAG             10
+ #define GPSDL_IOC_CO_CLOCK_FLAG        11
+ #define GPSDL_IOC_TRIGGER_ASSERT       12
+-#define GPSDL_IOC_QUERY_STATUS         13
++#define GPSDL_IOC_QUERY_STATUS         GPSDL_V051_IOC_QUERY_STATUS
+ #define GPSDL_IOC_TAKE_GPS_WAKELOCK    14
+ #define GPSDL_IOC_GIVE_GPS_WAKELOCK    15
+ #define GPSDL_IOC_GET_GPS_LNA_PIN      16
+@@ -234,12 +247,12 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+ #define GPSDL_IOC_GPS_HW_RESUME        19
+ #define GPSDL_IOC_GPS_LISTEN_RST_EVT   20
+ #define GPSDL_IOC_GPS_GET_MD_STATUS    21
+-#define GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO     23
++#define GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO     GPSDL_V051_IOC_GET_DSP_BOOTUP_INFO
+ #define GPSDL_IOC_GPS_GET_CWDSP_BOOTUP_INFO   24
+ #define GPSDL_IOC_GPS_DSP_MVCD_FRAGEMENT_NO   25
+ #define GPSDL_IOC_GPS_CWDSP_MVCD_FRAGEMENT_NO 26
+ #define GPSDL_IOC_GPS_CTRL_L5_LNA      27
+-#define GPSDL_IOC_GPS_GET_BOOT_TIME    28
++#define GPSDL_IOC_GPS_GET_BOOT_TIME    GPSDL_V051_IOC_GET_BOOT_TIME
+ #if 0
+ #define GPSDL_IOC_GPS_EAP_SAP_TIMESYNC 29
+ #endif
+@@ -248,7 +261,7 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsigned long arg, bool is_compat)
+ {
+ 	struct gps_each_device *dev; /* device information */
+-	struct boot_time_info gps_boot_time;
++	struct gpsdl_v051_boot_time gps_boot_time;
+ 	unsigned long flags;
+ 	int retval;
+ 	unsigned int md2gps_status = 0;
+@@ -438,7 +451,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+ 		gps_boot_time.arch_counter = arch_counter_get_cntvct();
+ 		#endif
+ 		local_irq_restore(flags);
+-		if (copy_to_user((char __user *)arg, &gps_boot_time, sizeof(struct boot_time_info))) {
++		if (copy_to_user((char __user *)arg, &gps_boot_time, sizeof(gps_boot_time))) {
+ 			GDL_LOGXI_ONF(dev->index,
+ 			"GPSDL_IOC_GPS_GET_BOOT_TIME: copy_to_user error");
+ 			retval = -EFAULT;
+@@ -449,7 +462,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+ 		break;
+ 	case GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO:
+ 	{
+-		struct gps_dl_hw_mvcd_gps_bootup_info bootup_info;
++		struct gpsdl_v051_bootup_info bootup_info;
+ 
+ 		if (!dev->is_open) {
+ 			retval = -EFAULT;
+@@ -469,7 +482,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+ 	}
+ 	case GPSDL_IOC_GPS_GET_CWDSP_BOOTUP_INFO:
+ 	{
+-		struct gps_dl_hw_mvcd_gps_bootup_info bootup_info;
++		struct gpsdl_v051_bootup_info bootup_info;
+ 
+ 		if (!dev->is_open) {
+ 			retval = -EFAULT;
+@@ -567,7 +580,7 @@ int gps_dl_cdev_setup(struct gps_each_device *dev, int index)
+ 		return result;
+ 	}
+ 
+-	dev->cls = class_create(THIS_MODULE, dev->cfg.dev_name);
++	dev->cls = class_create(dev->cfg.dev_name);
+ 	if (IS_ERR(dev->cls)) {
+ 		GDL_LOGE("class_create fail on %s", dev->cfg.dev_name);
+ 		return -1;
+@@ -598,4 +611,3 @@ void gps_dl_cdev_cleanup(struct gps_each_device *dev, int index)
+ 
+ 	cdev_del(&dev->cdev);
+ }
+-
+diff --git a/connectivity/gps/data_link/linux/inc/gps_dl_linux_plat_drv.h b/connectivity/gps/data_link/linux/inc/gps_dl_linux_plat_drv.h
+index 8133297..c31aa44 100644
+--- a/connectivity/gps/data_link/linux/inc/gps_dl_linux_plat_drv.h
++++ b/connectivity/gps/data_link/linux/inc/gps_dl_linux_plat_drv.h
+@@ -27,6 +27,7 @@ void __iomem *gps_dl_host_addr_to_virt(unsigned int host_addr);
+ void gps_dl_update_status_for_md_blanking(bool gps_is_on);
+ void gps_dl_tia_gps_ctrl(bool gps_is_on);
+ void gps_dl_lna_pin_ctrl(enum gps_dl_link_id_enum link_id, bool dsp_is_on, bool force_en);
++int gps_dl_get_lna_pin(unsigned int *pin);
+ void gps_dl_reserved_mem_show_info(void);
+ void gps_dl_wake_lock_init(void);
+ void gps_dl_wake_lock_deinit(void);
+diff --git a/connectivity/gps/data_link/linux/inc/gps_dl_lna_metadata.h b/connectivity/gps/data_link/linux/inc/gps_dl_lna_metadata.h
+new file mode 100644
+index 0000000..b09bb52
+--- /dev/null
++++ b/connectivity/gps/data_link/linux/inc/gps_dl_lna_metadata.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef GPS_DL_LNA_METADATA_H
++#define GPS_DL_LNA_METADATA_H
++#include <linux/errno.h>
++
++/* MT6878 binding GPS_L1_ELNA_EN alternatives, not a board default.
++ * The selected value must come from the GPS owner's actual DT state.
++ * This returns a SoC pin index, never a global Linux GPIO number.
++ */
++static inline int gps_dl_lna_decode_pinmux(unsigned int mux, unsigned int *pin)
++{
++	if (!pin)
++		return -EINVAL;
++	switch (mux) {
++	case (18u << 8) | 6u:
++	case (20u << 8) | 4u:
++	case (33u << 8) | 3u:
++	case (143u << 8) | 2u:
++	case (154u << 8) | 3u:
++	case (181u << 8) | 3u:
++	case (186u << 8) | 2u:
++		*pin = mux >> 8;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++#endif
+diff --git a/connectivity/gps/data_link/linux/inc/gps_each_device.h b/connectivity/gps/data_link/linux/inc/gps_each_device.h
+index 3dc7c24..a5feacc 100644
+--- a/connectivity/gps/data_link/linux/inc/gps_each_device.h
++++ b/connectivity/gps/data_link/linux/inc/gps_each_device.h
+@@ -27,6 +27,8 @@
+ #endif
+ #include <linux/wait.h>
+ 
++#include "uapi/gpsdl_v051.h"
++
+ #include "gps_each_link.h"
+ #include "gps_dl_dma_buf.h"
+ 
+@@ -35,11 +37,6 @@
+ /* Todo: should not use this const, currently it's a work-around */
+ #define GPS_LIBMNL_READ_MAX		512
+ 
+-struct boot_time_info {
+-	int64_t now_time;
+-	int64_t arch_counter;
+-};
+-
+ struct gps_each_device_cfg {
+ 	char *dev_name;
+ 	int index;
+@@ -71,4 +68,3 @@ void gps_dl_device_context_init(void);
+ void gps_dl_device_context_deinit(void);
+ 
+ #endif /* _GPS_EACH_DEVICE_H */
+-
+diff --git a/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051.h b/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051.h
+new file mode 100644
+index 0000000..1919e0c
+--- /dev/null
++++ b/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
++/*
++ * Read-only userspace ABI for the MediaTek GPS data-link v051 driver.
++ *
++ * The driver intentionally uses plain integer ioctl command values rather
++ * than _IO*()-encoded commands. Keep these values and layouts stable.
++ */
++
++#ifndef _UAPI_GPSDL_V051_H
++#define _UAPI_GPSDL_V051_H
++
++#include <linux/types.h>
++
++#define GPSDL_V051_IOC_QUERY_STATUS		13U
++#define GPSDL_V051_IOC_GET_DSP_BOOTUP_INFO	23U
++#define GPSDL_V051_IOC_GET_BOOT_TIME		28U
++
++struct gpsdl_v051_boot_time {
++	__s64 now_time;
++	__s64 arch_counter;
++};
++
++struct gpsdl_v051_bootup_info {
++	__u32 code_size;
++	__u32 start_addr;
++	__u32 exec_addr;
++	__u32 cipher_key;
++	__u32 frag_num;
++};
++
++#endif /* _UAPI_GPSDL_V051_H */
+diff --git a/connectivity/gps/data_link/plat/v051/Kbuild b/connectivity/gps/data_link/plat/v051/Kbuild
+index 8e50c3b..820cd4c 100644
+--- a/connectivity/gps/data_link/plat/v051/Kbuild
++++ b/connectivity/gps/data_link/plat/v051/Kbuild
+@@ -74,14 +74,16 @@ obj-m += $(MODULE_NAME).o
+ 
+ GPS_DRV_CONTROL_LNA := n
+ GPS_DL_HAS_MOCK := n
+-GPS_SRC_FOLDER := $(srctree)/$(src)/../..
++GPS_SRC_FOLDER := $(abspath $(src)/../..)
++GPS_PLAT_FOLDER := $(abspath $(src))
+ ccflags-y += -DMTK_GENERIC_HAL
++ccflags-y += -include linux/mod_devicetable.h
+ 
+-ccflags-y += -I$(srctree)/$(src)
+-ccflags-y += -I$(srctree)/$(src)/inc
+-ccflags-y += -I$(srctree)/$(src)/hw/inc
++ccflags-y += -I$(GPS_PLAT_FOLDER)
++ccflags-y += -I$(GPS_PLAT_FOLDER)/inc
++ccflags-y += -I$(GPS_PLAT_FOLDER)/hw/inc
+ 
+-CONNINFRA_SRC_FOLDER := $(srctree)/$(src)/../../../../conninfra
++CONNINFRA_SRC_FOLDER := $(abspath $(src)/../../../../conninfra)
+ ccflags-y += -I$(CONNINFRA_SRC_FOLDER)/include
+ ccflags-y += -I$(CONNINFRA_SRC_FOLDER)/conn_drv/connv2/debug_utility/metlog
+ ccflags-y += -DGPS_DL_HAS_CONNINFRA_DRV=1
+diff --git a/connectivity/gps/data_link/tests/gpsdl_v051_abi_test.c b/connectivity/gps/data_link/tests/gpsdl_v051_abi_test.c
+new file mode 100644
+index 0000000..f14e9bf
+--- /dev/null
++++ b/connectivity/gps/data_link/tests/gpsdl_v051_abi_test.c
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-2.0
++
++#include <stddef.h>
++
++#include "../linux/inc/uapi/gpsdl_v051.h"
++
++_Static_assert(GPSDL_V051_IOC_QUERY_STATUS == 13U,
++	"query-status command changed");
++_Static_assert(GPSDL_V051_IOC_GET_DSP_BOOTUP_INFO == 23U,
++	"boot-info command changed");
++_Static_assert(GPSDL_V051_IOC_GET_BOOT_TIME == 28U,
++	"boot-time command changed");
++
++_Static_assert(sizeof(struct gpsdl_v051_boot_time) == 16,
++	"boot-time size changed");
++_Static_assert(offsetof(struct gpsdl_v051_boot_time, now_time) == 0,
++	"boot-time now_time offset changed");
++_Static_assert(offsetof(struct gpsdl_v051_boot_time, arch_counter) == 8,
++	"boot-time arch_counter offset changed");
++
++_Static_assert(sizeof(struct gpsdl_v051_bootup_info) == 20,
++	"boot-info size changed");
++_Static_assert(offsetof(struct gpsdl_v051_bootup_info, code_size) == 0,
++	"boot-info code_size offset changed");
++_Static_assert(offsetof(struct gpsdl_v051_bootup_info, start_addr) == 4,
++	"boot-info start_addr offset changed");
++_Static_assert(offsetof(struct gpsdl_v051_bootup_info, exec_addr) == 8,
++	"boot-info exec_addr offset changed");
++_Static_assert(offsetof(struct gpsdl_v051_bootup_info, cipher_key) == 12,
++	"boot-info cipher_key offset changed");
++_Static_assert(offsetof(struct gpsdl_v051_bootup_info, frag_num) == 16,
++	"boot-info frag_num offset changed");
++
++int main(void)
++{
++	return 0;
++}
+diff --git a/connectivity/gps/data_link/tests/run_gpsdl_v051_abi_test.sh b/connectivity/gps/data_link/tests/run_gpsdl_v051_abi_test.sh
+new file mode 100755
+index 0000000..ae61e5f
+--- /dev/null
++++ b/connectivity/gps/data_link/tests/run_gpsdl_v051_abi_test.sh
+@@ -0,0 +1,31 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0
++
++set -eu
++
++test_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
++uapi_header="$test_dir/../linux/inc/uapi/gpsdl_v051.h"
++tmp_dir=$(mktemp -d)
++trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
++
++mkdir -p "$tmp_dir/include/linux"
++cat >"$tmp_dir/include/linux/types.h" <<'EOF'
++#ifndef _HOST_TEST_LINUX_TYPES_H
++#define _HOST_TEST_LINUX_TYPES_H
++typedef signed long long __s64;
++typedef unsigned int __u32;
++#endif
++EOF
++
++"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic \
++	-I"$tmp_dir/include" \
++	"$test_dir/gpsdl_v051_abi_test.c" \
++	-o "$tmp_dir/gpsdl_v051_abi_test"
++"$tmp_dir/gpsdl_v051_abi_test"
++
++test "$(grep -c '^#define GPSDL_V051_IOC_' "$uapi_header")" -eq 3
++if grep -Eq 'TRIGGER_ASSERT|HW_SUSPEND|HW_RESUME|FRAGEMENT|FWCTL|RESET|RAW|LINK_ID1' \
++	"$uapi_header"; then
++	echo "unsafe or unvalidated API leaked into gpsdl_v051.h" >&2
++	exit 1
++fi
+diff --git a/connectivity/gps/gps_mcudl/linux/gps_mcudl_each_device.c b/connectivity/gps/gps_mcudl/linux/gps_mcudl_each_device.c
+index 767fa45..1cd1667 100644
+--- a/connectivity/gps/gps_mcudl/linux/gps_mcudl_each_device.c
++++ b/connectivity/gps/gps_mcudl/linux/gps_mcudl_each_device.c
+@@ -15,6 +15,7 @@
+ #include "gps_dl_hist_rec.h"
+ #include "gps_dl_linux_plat_drv.h"
+ #include "gps_mcudl_each_device.h"
++#include <linux/compat.h>
+ #include "gps_mcudl_each_link.h"
+ #include "gps_mcudl_link_state.h"
+ #include "gps_mcudl_log.h"
+@@ -334,6 +335,24 @@ static int gps_mcudl_each_device_ioctl_inner(struct file *filp, unsigned int cmd
+ 		retval = gps_dl_link_get_clock_flag();
+ 		MDL_LOGXD_ONF(dev->index, "gps clock flag = 0x%x", retval);
+ 		break;
++	case GPSDL_IOC_GET_GPS_LNA_PIN: {
++#if GPS_DL_HAS_PLAT_DRV
++		unsigned int gps_lna_pin;
++
++		retval = gps_dl_get_lna_pin(&gps_lna_pin);
++		if (retval)
++			break;
++#ifdef CONFIG_COMPAT
++		if (is_compat)
++			arg = (unsigned long)compat_ptr(arg);
++#endif
++		if (copy_to_user((void __user *)arg, &gps_lna_pin, sizeof(gps_lna_pin)))
++			retval = -EFAULT;
++#else
++		retval = -EOPNOTSUPP;
++#endif
++		break;
++	}
+ #if 0
+ 	case GPSDL_IOC_GPS_HWVER:
+ 		/*get combo hw version */

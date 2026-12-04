@@ -1,59 +1,11 @@
-From: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
-Subject: [PATCH] vendor: connectivity: adapt Tetris 16b modules to Linux 6.18
-
-Keep the official Nothing MT6878 connectivity implementation buildable against
-the postmarketOS kernel without mutating sources from APKBUILD. Update removed
-timer, alarm, platform, TTY, cfg80211, NAPI/GRO, crypto namespace, Bluetooth,
-and external-module Kbuild APIs. Select the MT6878/MT6631 Wi-Fi profile and the
-official MT6878 BTIF profile.
-
-This remains a downstream compatibility bridge for module-first bring-up while
-native mainline drivers are developed.
-
-diff --git a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
---- a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
-+++ b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
-@@ -40,8 +40,10 @@ int consys_get_co_clock_type_mt6878(void)
- 			clock_type = CONNSYS_CLOCK_SCHEMATIC_26M_EXTCXO;
- 	} else {
- 		if (!map) {
--			pr_notice("%s, failed to get regmap.\n", __func__);
--			return -1;
-+			/* Tetris has a fixed 26 MHz co-clock and no MT6685 MFD. */
-+			pr_notice("%s, no MT6685 regmap; using 26M co-clock.\n",
-+				__func__);
-+			return clock_type;
- 		}
- 		regmap_read(map, DCXO_DIGCLK_ELR, &value);
- 		if (value & 0x1)
-@@ -195,9 +197,19 @@ int consys_conninfra_on_power_ctrl_mt6878(unsigned int enable)
- {
--	int ret = 0;
-+	struct platform_device *pdev = get_consys_device();
-+	int ret;
- 
- #if MTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE
--	ret = consys_platform_spm_conn_ctrl_mt6878(enable);
--	mdelay(5);
-+	/*
-+	 * Runtime PM only controls hardware when CONSYS is attached to a power
-+	 * domain. The Tetris mainline DT has no native CONSYS genpd yet, so use
-+	 * the generated SPM sequence until that binding is available.
-+	 */
-+	if (pdev && pdev->dev.pm_domain) {
-+		ret = consys_platform_spm_conn_ctrl_mt6878(enable);
-+		mdelay(5);
-+	} else {
-+		ret = consys_conninfra_on_power_ctrl_mt6878_gen(enable);
-+	}
- #else
- 	ret = consys_conninfra_on_power_ctrl_mt6878_gen(enable);
- #endif /* MTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE */
+Subject: [PATCH] mt6878: Port the NothingOSS Wi-Fi, Bluetooth and connectivity drivers to the packaged kernel.
+---
 
 diff --git a/connectivity/bt/linux_v2/Kbuild b/connectivity/bt/linux_v2/Kbuild
+index 19c762f..420cc82 100644
 --- a/connectivity/bt/linux_v2/Kbuild
 +++ b/connectivity/bt/linux_v2/Kbuild
-@@ -178,7 +178,7 @@
+@@ -178,7 +178,7 @@ ifeq ($(CONFIG_SUPPORT_DEVICE_NODE), y)
    ccflags-y += -I$(CONN_FEM_SRC)/include
  endif
  
@@ -63,9 +15,10 @@ diff --git a/connectivity/bt/linux_v2/Kbuild b/connectivity/bt/linux_v2/Kbuild
  $(MOD_NAME)-objs := $(CFILES:.c=.o)
  
 diff --git a/connectivity/bt/linux_v2/btmtk_char_dev.c b/connectivity/bt/linux_v2/btmtk_char_dev.c
+index 2d2d062..c2de4f2 100644
 --- a/connectivity/bt/linux_v2/btmtk_char_dev.c
 +++ b/connectivity/bt/linux_v2/btmtk_char_dev.c
-@@ -636,7 +636,7 @@
+@@ -636,7 +636,7 @@ int BT_init(void)
  	if (cdv_err)
  		goto cdv_error;
  
@@ -75,9 +28,10 @@ diff --git a/connectivity/bt/linux_v2/btmtk_char_dev.c b/connectivity/bt/linux_v
  		goto create_node_error;
  	BT_dev = device_create(BT_class, NULL, dev, NULL, BT_DRIVER_NODE_NAME);
 diff --git a/connectivity/bt/linux_v2/btmtk_chip_reset.c b/connectivity/bt/linux_v2/btmtk_chip_reset.c
+index 4eacbf3..f166bff 100644
 --- a/connectivity/bt/linux_v2/btmtk_chip_reset.c
 +++ b/connectivity/bt/linux_v2/btmtk_chip_reset.c
-@@ -25,7 +25,7 @@
+@@ -25,7 +25,7 @@ static void btmtk_reset_timer(unsigned long arg)
  #else
  static void btmtk_reset_timer(struct timer_list *timer)
  {
@@ -86,7 +40,7 @@ diff --git a/connectivity/bt/linux_v2/btmtk_chip_reset.c b/connectivity/bt/linux
  
  	BTMTK_INFO("%s: chip_reset not trigger in %d seconds, trigger it directly",
  		__func__, CHIP_RESET_TIMEOUT);
-@@ -53,7 +53,7 @@
+@@ -53,7 +53,7 @@ void btmtk_reset_timer_update(struct btmtk_dev *bdev)
  void btmtk_reset_timer_del(struct btmtk_dev *bdev)
  {
  	if (timer_pending(&bdev->chip_reset_timer)) {
@@ -96,9 +50,10 @@ diff --git a/connectivity/bt/linux_v2/btmtk_chip_reset.c b/connectivity/bt/linux
  	}
  }
 diff --git a/connectivity/bt/linux_v2/btmtk_fw_log.c b/connectivity/bt/linux_v2/btmtk_fw_log.c
+index f2346ae..c205a96 100644
 --- a/connectivity/bt/linux_v2/btmtk_fw_log.c
 +++ b/connectivity/bt/linux_v2/btmtk_fw_log.c
-@@ -295,7 +295,7 @@
+@@ -295,7 +295,7 @@ static int btmtk_fops_initfwlog(void)
  	if (cdevErr)
  		goto cdv_error;
  
@@ -108,6 +63,7 @@ diff --git a/connectivity/bt/linux_v2/btmtk_fw_log.c b/connectivity/bt/linux_v2/
  		BTMTK_ERR("%s: class create fail, error code(%ld)\n", __func__, PTR_ERR(g_fwlog->pBTClass));
  		goto create_node_error;
 diff --git a/connectivity/bt/linux_v2/include/uart/tty/btmtk_uart_tty.h b/connectivity/bt/linux_v2/include/uart/tty/btmtk_uart_tty.h
+index 1e9dffd..74aa7cd 100755
 --- a/connectivity/bt/linux_v2/include/uart/tty/btmtk_uart_tty.h
 +++ b/connectivity/bt/linux_v2/include/uart/tty/btmtk_uart_tty.h
 @@ -23,6 +23,7 @@
@@ -119,9 +75,10 @@ diff --git a/connectivity/bt/linux_v2/include/uart/tty/btmtk_uart_tty.h b/connec
  #include <linux/gpio/consumer.h>
  #include <linux/pinctrl/consumer.h>
 diff --git a/connectivity/bt/linux_v2/makefile_example/DTV/Makefile b/connectivity/bt/linux_v2/makefile_example/DTV/Makefile
+index 5963a79..3df17ce 100644
 --- a/connectivity/bt/linux_v2/makefile_example/DTV/Makefile
 +++ b/connectivity/bt/linux_v2/makefile_example/DTV/Makefile
-@@ -97,7 +97,7 @@
+@@ -97,7 +97,7 @@ CFILES += btmtk_main.c btmtk_fw_log.c
  
  ccflags-y += -I$(src)/include/ -I$(KERNEL_SRC)/include/ -I$(KERNEL_SRC)/drivers/bluetooth
  
@@ -131,6 +88,7 @@ diff --git a/connectivity/bt/linux_v2/makefile_example/DTV/Makefile b/connectivi
  $(MOD_NAME)-objs := $(CFILES:.c=.o)
  
 diff --git a/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c b/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c
+index a468425..d7adab5 100644
 --- a/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c
 +++ b/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c
 @@ -12,6 +12,7 @@
@@ -141,7 +99,7 @@ diff --git a/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c b/connectivity/bt/lin
  #include <linux/of.h>
  #include <linux/pinctrl/consumer.h>
  #include <linux/platform_device.h>
-@@ -124,9 +125,8 @@
+@@ -124,9 +125,8 @@ static int btmtk_uart_driver_probe(struct platform_device *pdev) {
  	return 0;
  }
  
@@ -152,15 +110,16 @@ diff --git a/connectivity/bt/linux_v2/proj/btmtk_proj_sp.c b/connectivity/bt/lin
  }
  
  static struct platform_driver btmtk_uart_driver = {
-@@ -2272,4 +2272,3 @@
+@@ -2272,4 +2272,3 @@ int btmtk_uart_launcher_deinit(void)
  }
  
  #endif // (USE_DEVICE_NODE == 1)
 -
 diff --git a/connectivity/bt/linux_v2/sdio/btmtksdio.c b/connectivity/bt/linux_v2/sdio/btmtksdio.c
+index e902d8b..2477c8e 100644
 --- a/connectivity/bt/linux_v2/sdio/btmtksdio.c
 +++ b/connectivity/bt/linux_v2/sdio/btmtksdio.c
-@@ -355,7 +355,7 @@
+@@ -355,7 +355,7 @@ static void btmtk_fw_own_timer(unsigned long arg)
  #else
  static void btmtk_fw_own_timer(struct timer_list *timer)
  {
@@ -169,7 +128,7 @@ diff --git a/connectivity/bt/linux_v2/sdio/btmtksdio.c b/connectivity/bt/linux_v
  
  	atomic_set(&cif_dev->fw_own_timer_flag, FW_OWN_TIMER_RUNNING);
  	wake_up_interruptible(&cif_dev->sdio_thread.wait_q);
-@@ -383,7 +383,7 @@
+@@ -383,7 +383,7 @@ static void btmtk_sdio_create_fw_own_timer(struct btmtk_sdio_dev *cif_dev)
  
  static void btmtk_sdio_delete_fw_own_timer(struct btmtk_sdio_dev *cif_dev)
  {
@@ -179,6 +138,7 @@ diff --git a/connectivity/bt/linux_v2/sdio/btmtksdio.c b/connectivity/bt/linux_v
  }
  
 diff --git a/connectivity/bt/linux_v2/uart/btmtktty.c b/connectivity/bt/linux_v2/uart/btmtktty.c
+index e282b54..207348b 100644
 --- a/connectivity/bt/linux_v2/uart/btmtktty.c
 +++ b/connectivity/bt/linux_v2/uart/btmtktty.c
 @@ -25,6 +25,7 @@
@@ -189,7 +149,7 @@ diff --git a/connectivity/bt/linux_v2/uart/btmtktty.c b/connectivity/bt/linux_v2
  #include "btmtk_fw_log.h"
  #include "btmtk_queue.h"
  extern void bthost_debug_print(void);
-@@ -85,7 +86,7 @@
+@@ -85,7 +86,7 @@ static void btmtk_fw_own_timer(unsigned long arg)
  #else
  static void btmtk_fw_own_timer(struct timer_list *timer)
  {
@@ -198,7 +158,7 @@ diff --git a/connectivity/bt/linux_v2/uart/btmtktty.c b/connectivity/bt/linux_v2
  
  	if (atomic_read(&cif_dev->fw_own_timer_flag)) {
  		atomic_set(&cif_dev->fw_own_timer_flag, FW_OWN_TIMER_RUNNING);
-@@ -131,7 +132,7 @@
+@@ -131,7 +132,7 @@ static void btmtk_uart_delete_fw_own_timer(struct btmtk_uart_dev *cif_dev)
  	if (atomic_read(&cif_dev->fw_own_timer_flag)) {
  		atomic_set(&cif_dev->fw_own_timer_flag, FW_OWN_TIMER_UKNOWN);
  		BTMTK_WARN("%s: timer deleted", __func__);
@@ -208,9 +168,10 @@ diff --git a/connectivity/bt/linux_v2/uart/btmtktty.c b/connectivity/bt/linux_v2
  		BTMTK_DBG_LIMITTED("%s: not create yet", __func__);
  }
 diff --git a/connectivity/bt/linux_v2/uart_daemon/Makefile b/connectivity/bt/linux_v2/uart_daemon/Makefile
+index 26bb445..9cbffe1 100755
 --- a/connectivity/bt/linux_v2/uart_daemon/Makefile
 +++ b/connectivity/bt/linux_v2/uart_daemon/Makefile
-@@ -8,7 +8,7 @@
+@@ -8,7 +8,7 @@ OBJECT = \
  CFLAGS = \
  		 -g \
  		 -Wall \
@@ -220,6 +181,7 @@ diff --git a/connectivity/bt/linux_v2/uart_daemon/Makefile b/connectivity/bt/lin
  
  #---------------------------------------------------------------------------
 diff --git a/connectivity/bt/mt66xx/6878/Kbuild b/connectivity/bt/mt66xx/6878/Kbuild
+index 32ff3a6..8426d31 100644
 --- a/connectivity/bt/mt66xx/6878/Kbuild
 +++ b/connectivity/bt/mt66xx/6878/Kbuild
 @@ -1,4 +1,4 @@
@@ -228,22 +190,11 @@ diff --git a/connectivity/bt/mt66xx/6878/Kbuild b/connectivity/bt/mt66xx/6878/Kb
  
 -include $(srctree)/$(src)/../btif/Kbuild
 +include $(M)/../btif/Kbuild
-diff --git a/connectivity/bt/mt66xx/include/btmtk_chip_if.h b/connectivity/bt/mt66xx/include/btmtk_chip_if.h
---- a/connectivity/bt/mt66xx/include/btmtk_chip_if.h
-+++ b/connectivity/bt/mt66xx/include/btmtk_chip_if.h
-@@ -16,7 +16,7 @@
- #include "btmtk_btif.h"
- #define CFG_SUPPORT_BT_DL_WIFI_PATCH    0
- #define CFG_SUPPORT_DVT                 0
--#define CFG_SUPPORT_BLUEZ               0
-+#define CFG_SUPPORT_BLUEZ               1
- 
- #if (CONNAC20_CHIPID == 6885)
- 	#include "platform_6885.h"
 diff --git a/connectivity/bt/mt66xx/btif/Kbuild b/connectivity/bt/mt66xx/btif/Kbuild
+index 218506c..ec83b35 100644
 --- a/connectivity/bt/mt66xx/btif/Kbuild
 +++ b/connectivity/bt/mt66xx/btif/Kbuild
-@@ -13,7 +13,11 @@
+@@ -13,7 +13,11 @@ else
  LINUXINCLUDE := $(DEVCIE_MODULES_INCLUDE) $(LINUXINCLUDE)
  TOP := $(srctree)/..
  endif
@@ -255,7 +206,7 @@ diff --git a/connectivity/bt/mt66xx/btif/Kbuild b/connectivity/bt/mt66xx/btif/Kb
  $(info [bt_drv] btif/Kbuild KO_PATH=$(KO_PATH) DEVICE_MODULES_PATH=$(DEVICE_MODULES_PATH))
  
  ifndef TOP
-@@ -98,7 +102,8 @@
+@@ -98,7 +102,8 @@ endif
  ccflags-y += -D CHIP_IF_BTIF
  
  # Use device node or hci_dev as native interface
@@ -266,6 +217,7 @@ diff --git a/connectivity/bt/mt66xx/btif/Kbuild b/connectivity/bt/mt66xx/btif/Kb
  # Customized fw update feature
  ccflags-y += -D CUSTOMER_FW_UPDATE=0
 diff --git a/connectivity/bt/mt66xx/btif/btmtk_beif.c b/connectivity/bt/mt66xx/btif/btmtk_beif.c
+index 25c97fb..45bf3bd 100644
 --- a/connectivity/bt/mt66xx/btif/btmtk_beif.c
 +++ b/connectivity/bt/mt66xx/btif/btmtk_beif.c
 @@ -3,6 +3,8 @@
@@ -277,7 +229,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_beif.c b/connectivity/bt/mt66xx/b
  #include "btmtk_beif_plat.h"
  #include "btmtk_beif.h"
  
-@@ -613,12 +615,8 @@
+@@ -613,12 +615,8 @@ int beif_dump_rx_last_data(unsigned int len)
  #ifndef BEIF_CTP_LOAD
  static int beif_rx_thread(void *p_data)
  {
@@ -293,6 +245,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_beif.c b/connectivity/bt/mt66xx/b
  	while (1) {
  		wait_for_completion_interruptible(&rx_comp);
 diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt66xx/btif/btmtk_btif_main.c
+index 47fbeac..a21b2c9 100644
 --- a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c
 +++ b/connectivity/bt/mt66xx/btif/btmtk_btif_main.c
 @@ -10,6 +10,9 @@
@@ -315,7 +268,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  #include "mtk_disp_notify.h"
  #endif
  
-@@ -160,7 +164,8 @@
+@@ -160,7 +164,8 @@ int32_t bt_reg_deinit(void)
  	return 0;
  }
  
@@ -325,7 +278,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  int btmtk_disp_notify_cb(struct notifier_block *nb, unsigned long value, void *v)
  {
  	int *data = (int *)v;
-@@ -586,7 +591,7 @@
+@@ -586,7 +591,7 @@ void bt_notify_state(void)
   *     0 if success, otherwise error code
   *
   */
@@ -334,7 +287,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  {
  	const uint8_t HCI_EVT_HW_ERROR[] = {0x04, 0x10, 0x01, 0x00};
  	btmtk_recv(g_sbdev->hdev, HCI_EVT_HW_ERROR, sizeof(HCI_EVT_HW_ERROR));
-@@ -1035,6 +1040,14 @@
+@@ -1035,6 +1040,14 @@ int btmtk_cif_rx_packet_handler(struct hci_dev *hdev, struct sk_buff *skb)
  {
  	int err = 0;
  #if (USE_DEVICE_NODE == 0)
@@ -349,7 +302,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  	err = hci_recv_frame(hdev, skb);
  #else
  	err = rx_skb_enqueue(skb);
-@@ -1674,12 +1687,8 @@
+@@ -1674,12 +1687,8 @@ static int btmtk_cif_probe(struct platform_device *pdev)
  		return -1;
  	}
  
@@ -363,7 +316,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  
  	/* 3. Init power manager */
  	bt_psm_init(&cif_dev->psm);
-@@ -1708,7 +1713,8 @@
+@@ -1708,7 +1717,8 @@ static int btmtk_cif_probe(struct platform_device *pdev)
  
  	/* 8. Register screen on/off & suspend/wakup notify callback */
  	cif_dev->blank_state = WMT_PARA_SCREEN_ON;
@@ -373,7 +326,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  	if (mtk_disp_notifier_register("btmtk_disp_notifier", &btmtk_disp_notifier)) {
                  BTMTK_ERR("Register mtk_disp_notifier failed\n");
  	}
-@@ -1741,6 +1751,17 @@
+@@ -1741,6 +1751,17 @@ static int btmtk_cif_probe(struct platform_device *pdev)
  	/* Set ICB cif state */
  	btmtk_set_chip_state((void *)g_sbdev, BTMTK_STATE_WORKING);
  
@@ -391,7 +344,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  	BTMTK_INFO("%s: Done", __func__);
  	return 0;
  }
-@@ -1756,7 +1762,7 @@
+@@ -1756,7 +1777,7 @@ static int btmtk_cif_probe(struct platform_device *pdev)
   * Return Value:
   *     0 if success, otherwise error code
   */
@@ -400,7 +353,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  {
  	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
  
-@@ -1766,7 +1772,8 @@
+@@ -1766,7 +1787,8 @@ static int btmtk_cif_remove(struct platform_device *pdev)
  
  	/* Unregister screen on/off & suspend/wakup notify callback */
  
@@ -410,7 +363,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  	mtk_disp_notifier_unregister(&btmtk_disp_notifier);
  #else
  	btmtk_fb_notify_unregister();
-@@ -1787,7 +1794,6 @@
+@@ -1787,7 +1809,6 @@ static int btmtk_cif_remove(struct platform_device *pdev)
  
  	bt_reg_deinit();
  
@@ -419,9 +372,10 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_btif_main.c b/connectivity/bt/mt6
  
  /* btmtk_cif_register
 diff --git a/connectivity/bt/mt66xx/btif/btmtk_char_dev.c b/connectivity/bt/mt66xx/btif/btmtk_char_dev.c
+index 24bbdaa..7b379b0 100644
 --- a/connectivity/bt/mt66xx/btif/btmtk_char_dev.c
 +++ b/connectivity/bt/mt66xx/btif/btmtk_char_dev.c
-@@ -554,7 +554,7 @@
+@@ -554,7 +554,7 @@ int BT_init(void)
  	if (cdv_err)
  		goto cdv_error;
  
@@ -431,6 +385,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_char_dev.c b/connectivity/bt/mt66
  		goto create_node_error;
  	BT_dev = device_create(BT_class, NULL, dev, NULL, BT_DRIVER_NODE_NAME);
 diff --git a/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c b/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c
+index 0c9f213..3fa2ae8 100644
 --- a/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c
 +++ b/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c
 @@ -9,6 +9,7 @@
@@ -441,7 +396,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c b/connectivity/bt/mt66xx
  
  #include "btmtk_define.h"
  #include "btmtk_chip_if.h"
-@@ -1792,11 +1793,9 @@
+@@ -1792,11 +1793,9 @@ void btmtk_set_beif_reg(void)
  int32_t btmtk_set_power_on(struct hci_dev *hdev, u_int8_t for_precal)
  {
  	int ret;
@@ -453,7 +408,7 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c b/connectivity/bt/mt66xx
  	struct btmtk_dev *bdev = hci_get_drvdata(hdev);
  	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
  
-@@ -1905,13 +1904,8 @@
+@@ -1905,13 +1904,8 @@ int32_t btmtk_set_power_on(struct hci_dev *hdev, u_int8_t for_precal)
  	}
  
  	if(g_bt_dbg_st.rt_thd_enable) {
@@ -470,9 +425,10 @@ diff --git a/connectivity/bt/mt66xx/btif/btmtk_mt66xx.c b/connectivity/bt/mt66xx
  	wake_up_process(cif_dev->tx_thread);
  #endif
 diff --git a/connectivity/bt/mt66xx/btmtk_fw_log.c b/connectivity/bt/mt66xx/btmtk_fw_log.c
+index 0f1b60c..0c2446b 100644
 --- a/connectivity/bt/mt66xx/btmtk_fw_log.c
 +++ b/connectivity/bt/mt66xx/btmtk_fw_log.c
-@@ -128,7 +128,7 @@
+@@ -128,7 +128,7 @@ int btmtk_fops_initfwlog(void)
  	if (cdevErr)
  		goto cdv_error;
  
@@ -481,12 +437,13 @@ diff --git a/connectivity/bt/mt66xx/btmtk_fw_log.c b/connectivity/bt/mt66xx/btmt
  	if (IS_ERR(g_fwlog->pBTClass)) {
  		BTMTK_ERR("%s: class create fail, error code(%ld)\n", __func__, PTR_ERR(g_fwlog->pBTClass));
  		goto create_node_error;
-@@ -758,4 +758,3 @@
+@@ -758,4 +758,3 @@ int btmtk_dispatch_fwlog(struct btmtk_dev *bdev, struct sk_buff *skb)
  	}
  	return 0;
  }
 -
 diff --git a/connectivity/bt/mt66xx/btmtk_main.c b/connectivity/bt/mt66xx/btmtk_main.c
+index 0c620bc..97b4646 100644
 --- a/connectivity/bt/mt66xx/btmtk_main.c
 +++ b/connectivity/bt/mt66xx/btmtk_main.c
 @@ -10,6 +10,7 @@
@@ -497,17 +454,16 @@ diff --git a/connectivity/bt/mt66xx/btmtk_main.c b/connectivity/bt/mt66xx/btmtk_
  
  #include "btmtk_define.h"
  #include "btmtk_main.h"
-@@ -3713,7 +3714,26 @@
- 	bdev->chip_reset = 0;
+@@ -3714,6 +3715,25 @@ void btmtk_free_hci_device(struct btmtk_dev *bdev, int hci_bus_type)
  	BTMTK_INFO("%s End", __func__);
  }
-+
+ 
 +static int btmtk_set_public_address(struct hci_dev *hdev,
 +				    const bdaddr_t *bdaddr)
 +{
 +	struct sk_buff *skb;
 +	long ret;
- 
++
 +	skb = __hci_cmd_sync(hdev, 0xfc1a, sizeof(*bdaddr), bdaddr,
 +			     HCI_INIT_TIMEOUT);
 +	if (IS_ERR(skb)) {
@@ -524,17 +480,17 @@ diff --git a/connectivity/bt/mt66xx/btmtk_main.c b/connectivity/bt/mt66xx/btmtk_
  int btmtk_allocate_hci_device(struct btmtk_dev *bdev, int hci_bus_type)
  {
  	struct hci_dev *hdev;
-@@ -3736,9 +3737,6 @@
- 
+@@ -3737,9 +3757,6 @@ int btmtk_allocate_hci_device(struct btmtk_dev *bdev, int hci_bus_type)
  	hdev->bus = hci_bus_type;
  	hci_set_drvdata(hdev, bdev);
--
+ 
 -	/* HCI_PRIMARY = 0x00 */
 -	hdev->dev_type = 0x00;
- 
+-
  	bdev->hdev = hdev;
  
-@@ -3748,6 +3765,8 @@
+ 	/* register hci callback */
+@@ -3748,6 +3765,8 @@ int btmtk_allocate_hci_device(struct btmtk_dev *bdev, int hci_bus_type)
  	hdev->flush    = bt_flush;
  	hdev->send	   = bt_send_frame;
  	hdev->setup    = bt_setup;
@@ -544,34 +500,50 @@ diff --git a/connectivity/bt/mt66xx/btmtk_main.c b/connectivity/bt/mt66xx/btmtk_
  	init_waitqueue_head(&bdev->p_wait_event_q);
  
 diff --git a/connectivity/bt/mt66xx/include/btif/btmtk_btif.h b/connectivity/bt/mt66xx/include/btif/btmtk_btif.h
+index 9b968a5..549f972 100644
 --- a/connectivity/bt/mt66xx/include/btif/btmtk_btif.h
 +++ b/connectivity/bt/mt66xx/include/btif/btmtk_btif.h
-@@ -204,10 +204,6 @@
- #define BT_BTIF_DUMP_LOG		0x04
+@@ -205,10 +205,6 @@ struct bt_dump_queue {
  #define BT_BTIF_DUMP_DMA		0x08
  #define BT_BTIF_DUMP_ALL		0x0F
--
+ 
 -struct sched_param {
 -	int sched_priority;
 -};
- 
+-
  struct bt_dbg_st {
  	bool rt_thd_enable;
+ 	uint8_t rx_buf_ctrl;
 diff --git a/connectivity/bt/mt66xx/include/btif/platform_base.h b/connectivity/bt/mt66xx/include/btif/platform_base.h
+index a0b2fb0..6ef6777 100644
 --- a/connectivity/bt/mt66xx/include/btif/platform_base.h
 +++ b/connectivity/bt/mt66xx/include/btif/platform_base.h
-@@ -9,6 +9,10 @@
- #include "conninfra.h"
+@@ -10,6 +10,10 @@
  #include <linux/arm-smccc.h>
  #include <linux/soc/mediatek/mtk_sip_svc.h>
-+
+ 
 +#ifndef MTK_SIP_KERNEL_BT_CONTROL
 +#define MTK_SIP_KERNEL_BT_CONTROL MTK_SIP_SMC_CMD(0x536)
 +#endif
- 
++
  #define BT_CR_DUMP_BUF_SIZE	(1024)
  #define FW_NAME_LEN		(64)
+ #define PATCH_FILE_NUM		2
+diff --git a/connectivity/bt/mt66xx/include/btmtk_chip_if.h b/connectivity/bt/mt66xx/include/btmtk_chip_if.h
+index d5b40c1..c873a4a 100644
+--- a/connectivity/bt/mt66xx/include/btmtk_chip_if.h
++++ b/connectivity/bt/mt66xx/include/btmtk_chip_if.h
+@@ -16,7 +16,7 @@
+ #include "btmtk_btif.h"
+ #define CFG_SUPPORT_BT_DL_WIFI_PATCH    0
+ #define CFG_SUPPORT_DVT                 0
+-#define CFG_SUPPORT_BLUEZ               0
++#define CFG_SUPPORT_BLUEZ               1
+ 
+ #if (CONNAC20_CHIPID == 6885)
+ 	#include "platform_6885.h"
 diff --git a/connectivity/bt/mt66xx/include/btmtk_define.h b/connectivity/bt/mt66xx/include/btmtk_define.h
+index 3b76cd2..c5f730e 100644
 --- a/connectivity/bt/mt66xx/include/btmtk_define.h
 +++ b/connectivity/bt/mt66xx/include/btmtk_define.h
 @@ -20,7 +20,7 @@
@@ -584,9 +556,10 @@ diff --git a/connectivity/bt/mt66xx/include/btmtk_define.h b/connectivity/bt/mt6
  /* Define for proce node */
  #include <linux/proc_fs.h>
 diff --git a/connectivity/common/Kbuild b/connectivity/common/Kbuild
+index d767814..2cea447 100644
 --- a/connectivity/common/Kbuild
 +++ b/connectivity/common/Kbuild
-@@ -94,7 +94,7 @@
+@@ -94,7 +94,7 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2
  ###############################################################################
  
  
@@ -596,9 +569,10 @@ diff --git a/connectivity/common/Kbuild b/connectivity/common/Kbuild
  ifeq ($(CONFIG_MTK_COMBO_CHIP_MT6628),y)
      ccflags-y += -D MT6628
 diff --git a/connectivity/common/common_detect/wmt_detect.c b/connectivity/common/common_detect/wmt_detect.c
+index 7a17aa0..3be1bec 100644
 --- a/connectivity/common/common_detect/wmt_detect.c
 +++ b/connectivity/common/common_detect/wmt_detect.c
-@@ -251,10 +251,9 @@
+@@ -251,10 +251,9 @@ static int wmt_detect_probe(struct platform_device *pdev)
  	return ret;
  }
  
@@ -610,7 +584,7 @@ diff --git a/connectivity/common/common_detect/wmt_detect.c b/connectivity/commo
  }
  #endif
  
-@@ -330,7 +329,7 @@
+@@ -330,7 +329,7 @@ static int wmt_detect_driver_init(void)
  		goto err1;
  	}
  
@@ -620,9 +594,10 @@ diff --git a/connectivity/common/common_detect/wmt_detect.c b/connectivity/commo
  		WMT_DETECT_PR_ERR("class create fail, error code(%ld)\n", PTR_ERR(pDetectClass));
  		goto err1;
 diff --git a/connectivity/common/common_main/linux/fw_log_wmt.c b/connectivity/common/common_main/linux/fw_log_wmt.c
+index bf495f8..c54c43d 100644
 --- a/connectivity/common/common_main/linux/fw_log_wmt.c
 +++ b/connectivity/common/common_main/linux/fw_log_wmt.c
-@@ -136,7 +136,7 @@
+@@ -136,7 +136,7 @@ int fw_log_wmt_init(void)
  		goto error;
  	}
  
@@ -632,9 +607,10 @@ diff --git a/connectivity/common/common_main/linux/fw_log_wmt.c b/connectivity/c
  		pr_err("class_create fail\n");
  		goto error;
 diff --git a/connectivity/common/common_main/linux/include/osal.h b/connectivity/common/common_main/linux/include/osal.h
+index fd067fb..e23c788 100644
 --- a/connectivity/common/common_main/linux/include/osal.h
 +++ b/connectivity/common/common_main/linux/include/osal.h
-@@ -139,7 +139,7 @@
+@@ -139,7 +139,7 @@ typedef VOID(*P_TIMEOUT_HANDLER) (struct timer_list *t);
  typedef struct timer_list *timer_handler_arg;
  #define GET_HANDLER_DATA(arg, data) \
  do { \
@@ -644,9 +620,10 @@ diff --git a/connectivity/common/common_main/linux/include/osal.h b/connectivity
  } while (0)
  #else
 diff --git a/connectivity/common/common_main/linux/osal.c b/connectivity/common/common_main/linux/osal.c
+index 9ff0abf..5a418f3 100644
 --- a/connectivity/common/common_main/linux/osal.c
 +++ b/connectivity/common/common_main/linux/osal.c
-@@ -858,7 +858,7 @@
+@@ -858,7 +858,7 @@ INT32 osal_timer_stop(P_OSAL_TIMER pTimer)
  {
  	struct timer_list *timer = &pTimer->timer;
  
@@ -655,7 +632,7 @@ diff --git a/connectivity/common/common_main/linux/osal.c b/connectivity/common/
  	return 0;
  }
  
-@@ -866,7 +866,7 @@
+@@ -866,7 +866,7 @@ INT32 osal_timer_stop_sync(P_OSAL_TIMER pTimer)
  {
  	struct timer_list *timer = &pTimer->timer;
  
@@ -665,9 +642,10 @@ diff --git a/connectivity/common/common_main/linux/osal.c b/connectivity/common/
  }
  
 diff --git a/connectivity/common/common_main/linux/stp_uart.c b/connectivity/common/common_main/linux/stp_uart.c
+index 595a47e..7593ed7 100644
 --- a/connectivity/common/common_main/linux/stp_uart.c
 +++ b/connectivity/common/common_main/linux/stp_uart.c
-@@ -348,9 +348,9 @@
+@@ -348,9 +348,9 @@ static VOID stp_uart_tty_receive(
  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
  	PINT8 flags,
  #else
@@ -679,7 +657,7 @@ diff --git a/connectivity/common/common_main/linux/stp_uart.c b/connectivity/com
  {
  	UINT32 fifo_avail_len = LDISC_RX_FIFO_SIZE - kfifo_len(g_stp_uart_rx_fifo);
  	UINT32 how_much_put = 0;
-@@ -504,9 +504,9 @@
+@@ -504,9 +504,9 @@ static VOID stp_uart_tty_receive(
  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
  	PINT8 flags,
  #else
@@ -691,7 +669,7 @@ diff --git a/connectivity/common/common_main/linux/stp_uart.c b/connectivity/com
  {
  	UINT32 written;
  
-@@ -542,9 +542,9 @@
+@@ -542,9 +542,9 @@ static VOID stp_uart_tty_receive(
  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
  	PINT8 flags,
  #else
@@ -704,9 +682,10 @@ diff --git a/connectivity/common/common_main/linux/stp_uart.c b/connectivity/com
  
  #if 0
 diff --git a/connectivity/common/common_main/linux/wmt_alarm.c b/connectivity/common/common_main/linux/wmt_alarm.c
+index 1ad1c26..4814c27 100644
 --- a/connectivity/common/common_main/linux/wmt_alarm.c
 +++ b/connectivity/common/common_main/linux/wmt_alarm.c
-@@ -64,8 +64,7 @@
+@@ -64,8 +64,7 @@ static void wmt_alarm_dmp_info_handler(struct work_struct *work)
  	}
  }
  
@@ -716,7 +695,7 @@ diff --git a/connectivity/common/common_main/linux/wmt_alarm.c b/connectivity/co
  {
  	ktime_t kt;
  
-@@ -77,7 +76,6 @@
+@@ -77,7 +76,6 @@ static enum alarmtimer_restart alarm_timer_handler(struct alarm *alarm,
  
  	spin_unlock_irqrestore(&g_wmt_alarm.alarm_lock, g_wmt_alarm.flags);
  
@@ -725,9 +704,10 @@ diff --git a/connectivity/common/common_main/linux/wmt_alarm.c b/connectivity/co
  
  static int _wmt_alarm_start_timer_nolock(unsigned int sec)
 diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/common/common_main/linux/wmt_dev.c
+index 23f24db..7f215a2 100644
 --- a/connectivity/common/common_main/linux/wmt_dev.c
 +++ b/connectivity/common/common_main/linux/wmt_dev.c
-@@ -48,13 +48,17 @@
+@@ -48,11 +48,15 @@
  #ifdef CONFIG_EARLYSUSPEND
  #include <linux/earlysuspend.h>
  #else
@@ -740,13 +720,11 @@ diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/comm
  #include <linux/fb.h>
 +#ifndef FB_EVENT_BLANK
 +#define FB_EVENT_BLANK 0x09
- #endif
- #endif
 +#endif
+ #endif
+ #endif
  #include <linux/proc_fs.h>
- #include <mtk_wcn_cmb_stub.h>
- #include "osal_typedef.h"
-@@ -220,7 +224,8 @@
+@@ -220,7 +224,8 @@ struct early_suspend wmt_early_suspend_handler = {
  #else
  
  static struct notifier_block wmt_fb_notifier;
@@ -756,7 +734,7 @@ diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/comm
  static INT32 wmt_fb_notifier_callback(struct notifier_block *nb, ULONG value, PVOID v)
  {
  	int data = 0;
-@@ -1645,7 +1650,7 @@
+@@ -1645,7 +1650,7 @@ static INT32 WMT_init(VOID)
  	WMT_INFO_FUNC("driver(major %d) installed\n", gWmtMajor);
  
  #if WMT_CREATE_NODE_DYNAMIC
@@ -765,7 +743,7 @@ diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/comm
  	if (IS_ERR(wmt_class))
  		goto error;
  	wmt_dev = device_create(wmt_class, NULL, devID, NULL, "stpwmt");
-@@ -1709,7 +1714,8 @@
+@@ -1709,7 +1714,8 @@ static INT32 WMT_init(VOID)
  	WMT_INFO_FUNC("register_early_suspend finished\n");
  #else
  	wmt_fb_notifier.notifier_call = wmt_fb_notifier_callback;
@@ -775,7 +753,7 @@ diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/comm
  	ret = mtk_disp_notifier_register("wmt_driver", &wmt_fb_notifier);
  #else
  	ret = fb_register_client(&wmt_fb_notifier);
-@@ -1772,7 +1778,8 @@
+@@ -1772,7 +1778,8 @@ static VOID WMT_exit(VOID)
  	unregister_early_suspend(&wmt_early_suspend_handler);
  	WMT_INFO_FUNC("unregister_early_suspend finished\n");
  #else
@@ -785,12 +763,13 @@ diff --git a/connectivity/common/common_main/linux/wmt_dev.c b/connectivity/comm
  	mtk_disp_notifier_unregister(&wmt_fb_notifier);
  #else
  	fb_unregister_client(&wmt_fb_notifier);
-@@ -1828,4 +1835,3 @@
+@@ -1828,4 +1835,3 @@ VOID mtk_wcn_common_drv_exit(VOID)
  	WMT_exit();
  }
  EXPORT_SYMBOL(mtk_wcn_common_drv_exit);
 -
 diff --git a/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c b/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c
+index 472413a..4881080 100644
 --- a/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c
 +++ b/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c
 @@ -72,7 +72,7 @@
@@ -802,7 +781,7 @@ diff --git a/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c b/conn
  static INT32 mtk_wmt_suspend(struct device *dev);
  static INT32 mtk_wmt_resume(struct device *dev);
  
-@@ -501,7 +501,7 @@
+@@ -501,7 +501,7 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -811,7 +790,7 @@ diff --git a/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c b/conn
  {
  	if (wmt_consys_ic_ops->consys_ic_need_store_pdev) {
  		if (wmt_consys_ic_ops->consys_ic_need_store_pdev() == MTK_WCN_BOOL_TRUE)
-@@ -522,7 +522,6 @@
+@@ -522,7 +522,6 @@ static INT32 mtk_wmt_remove(struct platform_device *pdev)
  	osal_sleepable_lock_deinit(&g_adie_chipid_lock);
  
  	atomic_set(&g_probe_called, 0);
@@ -820,6 +799,7 @@ diff --git a/connectivity/common/common_main/platform/mtk_wcn_consys_hw.c b/conn
  
  static INT32 mtk_wmt_suspend(struct device *dev)
 diff --git a/connectivity/common/debug_utility/connsys_debug_utility.c b/connectivity/common/debug_utility/connsys_debug_utility.c
+index adee61b..6b436f7 100644
 --- a/connectivity/common/debug_utility/connsys_debug_utility.c
 +++ b/connectivity/common/debug_utility/connsys_debug_utility.c
 @@ -18,6 +18,7 @@
@@ -830,7 +810,7 @@ diff --git a/connectivity/common/debug_utility/connsys_debug_utility.c b/connect
  #include <linux/uaccess.h>
  #include <linux/workqueue.h>
  #include <linux/ratelimit.h>
-@@ -132,7 +133,7 @@
+@@ -132,7 +133,7 @@ static void connlog_emi_status_dump(void);
  
  /* connlog when suspend */
  static int connlog_alarm_init(void);
@@ -839,7 +819,7 @@ diff --git a/connectivity/common/debug_utility/connsys_debug_utility.c b/connect
  static inline bool connlog_is_alarm_enable(void);
  static int connlog_set_alarm_timer(void);
  static int connlog_cancel_alarm_timer(void);
-@@ -677,8 +678,7 @@
+@@ -677,8 +678,7 @@ EXPORT_SYMBOL(connsys_log_blank_state_changed);
  * RETURNS
  *  void
  *****************************************************************************/
@@ -849,7 +829,7 @@ diff --git a/connectivity/common/debug_utility/connsys_debug_utility.c b/connect
  {
  	ktime_t kt;
  	struct rtc_time tm;
-@@ -697,7 +697,6 @@
+@@ -697,7 +697,6 @@ static enum alarmtimer_restart alarm_timer_handler(struct alarm *alarm,
  	alarm_start_relative(&gDev.log_alarm.alarm_timer, kt);
  	spin_unlock_irqrestore(&gDev.log_alarm.alarm_lock, gDev.log_alarm.flags);
  
@@ -857,15 +837,16 @@ diff --git a/connectivity/common/debug_utility/connsys_debug_utility.c b/connect
  }
  
  /*****************************************************************************
-@@ -1376,4 +1375,3 @@
+@@ -1376,4 +1375,3 @@ int connsys_dedicated_log_set_ap_state(int state)
  	pr_info("%s state: %d\n", __func__, state);
  	return 0;
  }
 -
 diff --git a/connectivity/connfem/Kbuild b/connectivity/connfem/Kbuild
+index a0d6f2f..5254eee 100644
 --- a/connectivity/connfem/Kbuild
 +++ b/connectivity/connfem/Kbuild
-@@ -25,7 +25,7 @@
+@@ -25,7 +25,7 @@ KBUILD_MODPOST_FAIL_ON_WARNINGS := y
  # GCC Options
  ###############################################################################
  ccflags-y += -Wall
@@ -875,9 +856,10 @@ diff --git a/connectivity/connfem/Kbuild b/connectivity/connfem/Kbuild
  
  ###############################################################################
 diff --git a/connectivity/connfem/connfem_module.c b/connectivity/connfem/connfem_module.c
+index c1e1927..9ea9696 100644
 --- a/connectivity/connfem/connfem_module.c
 +++ b/connectivity/connfem/connfem_module.c
-@@ -42,7 +42,7 @@
+@@ -42,7 +42,7 @@ struct connfem_cdev_context {
   *		    F U N C T I O N   D E C L A R A T I O N S
   ******************************************************************************/
  static int connfem_plat_probe(struct platform_device *pdev);
@@ -886,7 +868,7 @@ diff --git a/connectivity/connfem/connfem_module.c b/connectivity/connfem/connfe
  static void connfem_cfg_dt_check(struct platform_device *pdev,
  		void *ctx, struct connfem_context_ops *ops);
  static enum connfem_type connfem_type_get(struct device_node *dn);
-@@ -921,27 +921,26 @@
+@@ -921,27 +921,26 @@ probe_end:
  	return err;
  }
  
@@ -917,7 +899,7 @@ diff --git a/connectivity/connfem/connfem_module.c b/connectivity/connfem/connfe
  }
  
  static int __init connfem_mod_init(void)
-@@ -990,7 +989,7 @@
+@@ -990,7 +989,7 @@ static int __init connfem_mod_init(void)
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0))
  	connfem_cdev_ctx.class = class_create(CONNFEM_DRIVER_NAME);
  #else
@@ -927,9 +909,10 @@ diff --git a/connectivity/connfem/connfem_module.c b/connectivity/connfem/connfe
  	if (IS_ERR(connfem_cdev_ctx.class)) {
  		pr_info("ConnFem create class failed");
 diff --git a/connectivity/connfem/connfem_sku.c b/connectivity/connfem/connfem_sku.c
+index 5fe1069..5af71b3 100644
 --- a/connectivity/connfem/connfem_sku.c
 +++ b/connectivity/connfem/connfem_sku.c
-@@ -731,7 +731,6 @@
+@@ -731,7 +731,6 @@ static int cfm_sku_fem_state_populate(struct device_node *np,
  {
  	int err = 0;
  	unsigned int value = 0;
@@ -937,7 +920,7 @@ diff --git a/connectivity/connfem/connfem_sku.c b/connectivity/connfem/connfem_s
  	struct property *prop;
  	unsigned int bk_cnt = 0;
  
-@@ -759,13 +758,7 @@
+@@ -759,13 +758,7 @@ static int cfm_sku_fem_state_populate(struct device_node *np,
  		goto dt_fem_states_err;
  	}
  
@@ -952,7 +935,7 @@ diff --git a/connectivity/connfem/connfem_sku.c b/connectivity/connfem/connfem_s
  		cat->op[cat->op_count] = value;
  		cat->op_count++;
  	}
-@@ -791,7 +784,6 @@
+@@ -791,7 +784,6 @@ int cfm_sku_fem_ctrl_pin_populate(struct device_node *np,
  		struct connfem_sku_fem_ctrlpin *ctrl_pin)
  {
  	unsigned int value = 0;
@@ -960,7 +943,7 @@ diff --git a/connectivity/connfem/connfem_sku.c b/connectivity/connfem/connfem_s
  	struct property *prop;
  	unsigned int bk_cnt = 0;
  
-@@ -808,15 +800,7 @@
+@@ -808,15 +800,7 @@ int cfm_sku_fem_ctrl_pin_populate(struct device_node *np,
  	}
  
  	/* Iterate pins elements and populate */
@@ -978,9 +961,10 @@ diff --git a/connectivity/connfem/connfem_sku.c b/connectivity/connfem/connfem_s
  			pr_info("Over max supportable number %d of %s",
  				CONNFEM_FEM_PIN_COUNT,
 diff --git a/connectivity/conninfra/Kbuild b/connectivity/conninfra/Kbuild
+index c9c41a6..da01f25 100644
 --- a/connectivity/conninfra/Kbuild
 +++ b/connectivity/conninfra/Kbuild
-@@ -41,7 +41,7 @@
+@@ -41,7 +41,7 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/gpu/drm/mediatek/mediatek_v2
  ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/memory/mediatek/
  
  ###############################################################################
@@ -990,9 +974,10 @@ diff --git a/connectivity/conninfra/Kbuild b/connectivity/conninfra/Kbuild
  ccflags-y += -Wno-error=format-extra-args
  
 diff --git a/connectivity/conninfra/adaptor/conninfra_dev.c b/connectivity/conninfra/adaptor/conninfra_dev.c
+index 5b93cb4..a213467 100755
 --- a/connectivity/conninfra/adaptor/conninfra_dev.c
 +++ b/connectivity/conninfra/adaptor/conninfra_dev.c
-@@ -587,7 +587,7 @@
+@@ -587,7 +587,7 @@ static int conninfra_dev_init(void)
  		goto err1;
  	}
  
@@ -1002,9 +987,10 @@ diff --git a/connectivity/conninfra/adaptor/conninfra_dev.c b/connectivity/conni
  		pr_err("class create fail, error code(%ld)\n",
  						PTR_ERR(p_conn_adaptor_class));
 diff --git a/connectivity/conninfra/adaptor/connsyslog/fw_log_mcu.c b/connectivity/conninfra/adaptor/connsyslog/fw_log_mcu.c
+index b9cf13b..513de03 100644
 --- a/connectivity/conninfra/adaptor/connsyslog/fw_log_mcu.c
 +++ b/connectivity/conninfra/adaptor/connsyslog/fw_log_mcu.c
-@@ -46,7 +46,7 @@
+@@ -46,7 +46,7 @@ int fw_log_mcu_init(struct fw_log_mcu_info *info, const struct file_operations *
  		goto error;
  	}
  
@@ -1014,6 +1000,7 @@ diff --git a/connectivity/conninfra/adaptor/connsyslog/fw_log_mcu.c b/connectivi
  		pr_notice("[%s] class_create fail, conn_type=[%d]\n", __func__, info->conn_type);
  		goto error;
 diff --git a/connectivity/conninfra/base/include/osal.h b/connectivity/conninfra/base/include/osal.h
+index 4f4b38a..cad84ea 100755
 --- a/connectivity/conninfra/base/include/osal.h
 +++ b/connectivity/conninfra/base/include/osal.h
 @@ -26,6 +26,7 @@
@@ -1024,7 +1011,7 @@ diff --git a/connectivity/conninfra/base/include/osal.h b/connectivity/conninfra
  #include "ring.h"
  /*******************************************************************************
  *                         C O M P I L E R   F L A G S
-@@ -132,7 +133,7 @@
+@@ -132,7 +133,7 @@ typedef void(*P_TIMEOUT_HANDLER) (struct timer_list *t);
  typedef struct timer_list *timer_handler_arg;
  #define GET_HANDLER_DATA(arg, data) \
  do { \
@@ -1034,6 +1021,7 @@ diff --git a/connectivity/conninfra/base/include/osal.h b/connectivity/conninfra
  } while (0)
  #else
 diff --git a/connectivity/conninfra/base/osal.c b/connectivity/conninfra/base/osal.c
+index eea66c5..d988bf5 100755
 --- a/connectivity/conninfra/base/osal.c
 +++ b/connectivity/conninfra/base/osal.c
 @@ -41,6 +41,7 @@
@@ -1044,7 +1032,7 @@ diff --git a/connectivity/conninfra/base/osal.c b/connectivity/conninfra/base/os
  #if defined(CONNINFRA_PLAT_ALPS) && CONNINFRA_PLAT_ALPS
  #include "connectivity_build_in_adapter.h"
  #endif
-@@ -724,7 +725,7 @@
+@@ -724,7 +725,7 @@ int osal_timer_stop(P_OSAL_TIMER pTimer)
  {
  	struct timer_list *timer = &pTimer->timer;
  
@@ -1053,7 +1041,7 @@ diff --git a/connectivity/conninfra/base/osal.c b/connectivity/conninfra/base/os
  	return 0;
  }
  
-@@ -732,7 +733,7 @@
+@@ -732,7 +733,7 @@ int osal_timer_stop_sync(P_OSAL_TIMER pTimer)
  {
  	struct timer_list *timer = &pTimer->timer;
  
@@ -1063,6 +1051,7 @@ diff --git a/connectivity/conninfra/base/osal.c b/connectivity/conninfra/base/os
  }
  
 diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/connsyslog.c b/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/connsyslog.c
+index fd6ac70..4ad7fd7 100644
 --- a/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/connsyslog.c
 +++ b/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/connsyslog.c
 @@ -8,6 +8,7 @@
@@ -1073,7 +1062,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/con
  #include <linux/uaccess.h>
  #include <linux/workqueue.h>
  #include <linux/ratelimit.h>
-@@ -1386,8 +1387,7 @@
+@@ -1386,8 +1387,7 @@ static int connlog_cancel_alarm_timer(void)
  }
  
  
@@ -1083,7 +1072,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/con
  {
  	ktime_t kt;
  	struct rtc_time tm;
-@@ -1411,7 +1411,6 @@
+@@ -1411,7 +1411,6 @@ static enum alarmtimer_restart connlog_alarm_timer_handler(struct alarm *alarm,
  	alarm_start_relative(&gLogAlarm.alarm_timer, kt);
  	spin_unlock_irqrestore(&gLogAlarm.alarm_lock, gLogAlarm.flags);
  
@@ -1091,12 +1080,13 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/connsyslog/con
  }
  
  static int connlog_alarm_init(void)
-@@ -1614,4 +1613,3 @@
+@@ -1614,4 +1613,3 @@ int connsys_dedicated_log_set_ap_state(int state)
  
  	return 0;
  }
 -
 diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/coredump/connsys_coredump.c b/connectivity/conninfra/conn_drv/connv2/debug_utility/coredump/connsys_coredump.c
+index 3632cbe..6c402e5 100755
 --- a/connectivity/conninfra/conn_drv/connv2/debug_utility/coredump/connsys_coredump.c
 +++ b/connectivity/conninfra/conn_drv/connv2/debug_utility/coredump/connsys_coredump.c
 @@ -16,6 +16,7 @@
@@ -1108,6 +1098,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/debug_utility/coredump/conns
  #include "conninfra.h"
  #include "connsys_debug_utility.h"
 diff --git a/connectivity/conninfra/conn_drv/connv2/platform/clock_mng.c b/connectivity/conninfra/conn_drv/connv2/platform/clock_mng.c
+index 7d57f34..bec3b41 100755
 --- a/connectivity/conninfra/conn_drv/connv2/platform/clock_mng.c
 +++ b/connectivity/conninfra/conn_drv/connv2/platform/clock_mng.c
 @@ -4,6 +4,7 @@
@@ -1119,6 +1110,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/platform/clock_mng.c b/conne
  #include "conninfra.h"
  #include "clock_mng.h"
 diff --git a/connectivity/conninfra/conn_drv/connv2/platform/consys_hw_plat_data.c b/connectivity/conninfra/conn_drv/connv2/platform/consys_hw_plat_data.c
+index d4c380a..34b5dae 100644
 --- a/connectivity/conninfra/conn_drv/connv2/platform/consys_hw_plat_data.c
 +++ b/connectivity/conninfra/conn_drv/connv2/platform/consys_hw_plat_data.c
 @@ -7,6 +7,7 @@
@@ -1152,6 +1144,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/platform/consys_hw_plat_data
  	{}
  };
 diff --git a/connectivity/conninfra/conn_drv/connv2/platform/include/connsys_smc.h b/connectivity/conninfra/conn_drv/connv2/platform/include/connsys_smc.h
+index 1416af9..f24788c 100644
 --- a/connectivity/conninfra/conn_drv/connv2/platform/include/connsys_smc.h
 +++ b/connectivity/conninfra/conn_drv/connv2/platform/include/connsys_smc.h
 @@ -8,6 +8,10 @@
@@ -1166,6 +1159,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/platform/include/connsys_smc
  struct arm_smccc_res res; \
  arm_smccc_smc(MTK_SIP_KERNEL_CONNSYS_CONTROL, OPID, \
 diff --git a/connectivity/conninfra/conn_drv/connv2/platform/include/plat_library.h b/connectivity/conninfra/conn_drv/connv2/platform/include/plat_library.h
+index 2433733..18e8660 100644
 --- a/connectivity/conninfra/conn_drv/connv2/platform/include/plat_library.h
 +++ b/connectivity/conninfra/conn_drv/connv2/platform/include/plat_library.h
 @@ -18,6 +18,7 @@
@@ -1177,6 +1171,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/platform/include/plat_librar
  #include <linux/pinctrl/consumer.h>
  #include <linux/platform_device.h>
 diff --git a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_emi.c b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_emi.c
+index a8c9797..061c4f9 100644
 --- a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_emi.c
 +++ b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_emi.c
 @@ -10,14 +10,6 @@
@@ -1194,7 +1189,50 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_emi.c
  /*******************************************************************************
  *                         C O M P I L E R   F L A G S
  ********************************************************************************
+diff --git a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
+index a4f2f49..9e1fa46 100644
+--- a/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
++++ b/connectivity/conninfra/conn_drv/connv2/platform/mt6878/mt6878_soc.c
+@@ -40,8 +40,10 @@ int consys_get_co_clock_type_mt6878(void)
+ 			clock_type = CONNSYS_CLOCK_SCHEMATIC_26M_EXTCXO;
+ 	} else {
+ 		if (!map) {
+-			pr_notice("%s, failed to get regmap.\n", __func__);
+-			return -1;
++			/* Tetris has a fixed 26 MHz co-clock and no MT6685 MFD. */
++			pr_notice("%s, no MT6685 regmap; using 26M co-clock.\n",
++				__func__);
++			return clock_type;
+ 		}
+ 		regmap_read(map, DCXO_DIGCLK_ELR, &value);
+ 		if (value & 0x1)
+@@ -196,11 +198,21 @@ unsigned long long consys_soc_timestamp_get_mt6878(void)
+ 
+ int consys_conninfra_on_power_ctrl_mt6878(unsigned int enable)
+ {
+-	int ret = 0;
++	struct platform_device *pdev = get_consys_device();
++	int ret;
+ 
+ #if MTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE
+-	ret = consys_platform_spm_conn_ctrl_mt6878(enable);
+-	mdelay(5);
++	/*
++	 * Runtime PM only controls hardware when CONSYS is attached to a power
++	 * domain. The Tetris mainline DT has no native CONSYS genpd yet, so use
++	 * the generated SPM sequence until that binding is available.
++	 */
++	if (pdev && pdev->dev.pm_domain) {
++		ret = consys_platform_spm_conn_ctrl_mt6878(enable);
++		mdelay(5);
++	} else {
++		ret = consys_conninfra_on_power_ctrl_mt6878_gen(enable);
++	}
+ #else
+ 	ret = consys_conninfra_on_power_ctrl_mt6878_gen(enable);
+ #endif /* MTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE */
 diff --git a/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c b/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c
+index 4ad8dc1..9b220ab 100755
 --- a/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c
 +++ b/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c
 @@ -6,6 +6,7 @@
@@ -1214,7 +1252,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c b/connectiv
  
  static struct platform_driver mtk_conninfra_dev_drv = {
  	.probe = mtk_conninfra_probe,
-@@ -626,14 +627,13 @@
+@@ -626,14 +627,13 @@ int mtk_conninfra_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -1231,6 +1269,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv2/src/connv2_drv.c b/connectiv
  
  
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw.c b/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw.c
+index 871353f..a00b2be 100755
 --- a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw.c
 @@ -6,6 +6,7 @@
@@ -1242,6 +1281,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw.c b/conne
  #include <linux/pinctrl/consumer.h>
  #include <linux/suspend.h>
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw_plat_data.c b/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw_plat_data.c
+index bea8daf..e2228f2 100644
 --- a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw_plat_data.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw_plat_data.c
 @@ -7,6 +7,7 @@
@@ -1253,6 +1293,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_hw_plat_data
  
  /*******************************************************************************
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pinctrl_mng.c b/connectivity/conninfra/conn_drv/connv3/platform/connv3_pinctrl_mng.c
+index 5e55d2e..6354373 100755
 --- a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pinctrl_mng.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/connv3_pinctrl_mng.c
 @@ -4,8 +4,10 @@
@@ -1267,6 +1308,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pinctrl_mng.
  
  #include "connv3_hw.h"
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pmic_mng.c b/connectivity/conninfra/conn_drv/connv3/platform/connv3_pmic_mng.c
+index be55f86..61b1f77 100755
 --- a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pmic_mng.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/connv3_pmic_mng.c
 @@ -4,6 +4,7 @@
@@ -1278,6 +1320,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/connv3_pmic_mng.c b
  
  #include "connv3_hw.h"
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinctrl.c b/connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinctrl.c
+index 62de69c..915c2f4 100644
 --- a/connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinctrl.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinctrl.c
 @@ -7,8 +7,10 @@
@@ -1292,6 +1335,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinct
  #include <linux/platform_device.h>
  
 diff --git a/connectivity/conninfra/conn_drv/connv3/platform/mt6989/mt6989_pinctrl.c b/connectivity/conninfra/conn_drv/connv3/platform/mt6989/mt6989_pinctrl.c
+index be88a71..85a5561 100644
 --- a/connectivity/conninfra/conn_drv/connv3/platform/mt6989/mt6989_pinctrl.c
 +++ b/connectivity/conninfra/conn_drv/connv3/platform/mt6989/mt6989_pinctrl.c
 @@ -7,8 +7,10 @@
@@ -1306,6 +1350,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/platform/mt6989/mt6989_pinct
  #include <linux/platform_device.h>
  
 diff --git a/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c b/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c
+index f2db24d..2ac1e23 100755
 --- a/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c
 +++ b/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c
 @@ -6,6 +6,7 @@
@@ -1325,7 +1370,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c b/connectiv
  
  static struct platform_driver g_mtk_connv3_dev_drv = {
  	.probe = mtk_connv3_probe,
-@@ -291,7 +292,7 @@
+@@ -291,7 +292,7 @@ int mtk_connv3_probe(struct platform_device *pdev)
  	return 0;
  }
  
@@ -1334,7 +1379,7 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c b/connectiv
  {
  	atomic_set(&g_connv3_hw_init_done, 0);
  
-@@ -300,7 +301,6 @@
+@@ -300,7 +301,6 @@ int mtk_connv3_remove(struct platform_device *pdev)
  	if (g_connv3_drv_dev)
  		g_connv3_drv_dev = NULL;
  
@@ -1343,9 +1388,10 @@ diff --git a/connectivity/conninfra/conn_drv/connv3/src/connv3_drv.c b/connectiv
  
  /* put log/variable to file node */
 diff --git a/connectivity/wlan/adaptor/wmt_cdev_wifi.c b/connectivity/wlan/adaptor/wmt_cdev_wifi.c
+index dd29365..6fb84ac 100644
 --- a/connectivity/wlan/adaptor/wmt_cdev_wifi.c
 +++ b/connectivity/wlan/adaptor/wmt_cdev_wifi.c
-@@ -829,7 +829,7 @@
+@@ -829,7 +829,7 @@ static int WIFI_init(void)
  		goto error;
  
  #if CREATE_NODE_DYNAMIC	/* mknod replace */
@@ -1355,9 +1401,10 @@ diff --git a/connectivity/wlan/adaptor/wmt_cdev_wifi.c b/connectivity/wlan/adapt
  		goto error;
  	wmtwifi_dev = device_create(wmtwifi_class, NULL, wifi_devno, NULL,
 diff --git a/connectivity/wlan/core/gen4m/Kbuild.main b/connectivity/wlan/core/gen4m/Kbuild.main
+index d819cdc..1169471 100644
 --- a/connectivity/wlan/core/gen4m/Kbuild.main
 +++ b/connectivity/wlan/core/gen4m/Kbuild.main
-@@ -138,7 +138,7 @@
+@@ -138,7 +138,7 @@ ccflags-y += -DCFG_SUPPORT_PASSPOINT=1
  ccflags-y += -DCFG_HS20_DEBUG=1
  endif
  
@@ -1366,7 +1413,21 @@ diff --git a/connectivity/wlan/core/gen4m/Kbuild.main b/connectivity/wlan/core/g
  ccflags-y += $(call cc-disable-warning, attribute-warning)
  #ccflags-y:=$(filter-out -U$(WLAN_CHIP_ID),$(ccflags-y))
  #ccflags-y += -DLINUX -D$(WLAN_CHIP_ID)
+diff --git a/connectivity/wlan/core/gen4m/common/wlan_lib.c b/connectivity/wlan/core/gen4m/common/wlan_lib.c
+index 98f8831..7d2b500 100644
+--- a/connectivity/wlan/core/gen4m/common/wlan_lib.c
++++ b/connectivity/wlan/core/gen4m/common/wlan_lib.c
+@@ -13592,7 +13592,7 @@ uint32_t wlanLinkQualityMonitor(struct GLUE_INFO *prGlueInfo, bool bFgIsOid)
+ 	wlanCustomMonitorFunction(prAdapter, prLinkQualityInfo, ucBssIndex);
+ #endif
+ 
+-	DBGLOG(SW4, INFO,
++	DBGLOG(SW4, TRACE,
+ 	       "Link Quality: Tx(rate:%u, total:%lu, retry:%lu, fail:%lu, RTS fail:%lu, ACK fail:%lu), Rx(rate:%u, total:%lu, dup:%u, error:%lu), PER(%u), Congestion(idle slot:%lu, diff:%lu, AwakeDur:%u)\n",
+ 	       prLinkQualityInfo->u4CurTxRate, /* current tx link speed */
+ 	       prLinkQualityInfo->u8TxTotalCount, /* tx total packages */
 diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha256.h b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha256.h
+index e7949db..7e17bc5 100644
 --- a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha256.h
 +++ b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha256.h
 @@ -18,7 +18,7 @@
@@ -1379,6 +1440,7 @@ diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha256.h b
  int sha256_prf(const u8 *key, size_t key_len, const char *label,
  	       const u8 *data, size_t data_len, u8 *buf, size_t buf_len);
 diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384.h b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384.h
+index afce2b3..f6907b7 100644
 --- a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384.h
 +++ b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384.h
 @@ -18,7 +18,7 @@
@@ -1391,6 +1453,7 @@ diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384.h b
  int sha384_prf(const u8 *key, size_t key_len, const char *label,
  	       const u8 *data, size_t data_len, u8 *buf, size_t buf_len);
 diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384_i.h b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384_i.h
+index 2cfa063..38fee3b 100644
 --- a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384_i.h
 +++ b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384_i.h
 @@ -20,7 +20,7 @@
@@ -1403,9 +1466,10 @@ diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha384_i.h
  		   unsigned long inlen);
  int sha384_done(struct sha384_state *md, unsigned char *out);
 diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha512_i.h b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha512_i.h
+index 26765c3..ac4a75a 100644
 --- a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha512_i.h
 +++ b/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha512_i.h
-@@ -22,7 +22,7 @@
+@@ -22,7 +22,7 @@ struct nan_rdf_sha512_state {
  	u8 buf[SHA512_BLOCK_SIZE];
  };
  
@@ -1415,9 +1479,10 @@ diff --git a/connectivity/wlan/core/gen4m/include/wpa_supp/src/crypto/sha512_i.h
  		   unsigned long inlen);
  int sha512_done(struct nan_rdf_sha512_state *md, unsigned char *out);
 diff --git a/connectivity/wlan/core/gen4m/mgmt/fils.c b/connectivity/wlan/core/gen4m/mgmt/fils.c
+index e6bece7..7e40fa1 100644
 --- a/connectivity/wlan/core/gen4m/mgmt/fils.c
 +++ b/connectivity/wlan/core/gen4m/mgmt/fils.c
-@@ -217,7 +217,7 @@
+@@ -217,7 +217,7 @@ uint32_t filsBuildErpReauthStart(struct ADAPTER *ad, struct FILS_INFO *fils,
  	*cp = EAP_ERP_CS_HMAC_SHA256_128;
  	cp++;
  
@@ -1426,7 +1491,7 @@ diff --git a/connectivity/wlan/core/gen4m/mgmt/fils.c b/connectivity/wlan/core/g
  		DBGLOG(FILS, ERROR, "sha256 failed\n");
  		return 0;
  	}
-@@ -914,10 +914,10 @@
+@@ -914,10 +914,10 @@ uint32_t filsProcessErpFinish(struct ADAPTER *ad, struct FILS_INFO *fils,
  		return WLAN_STATUS_FAILURE;
  	}
  
@@ -1440,9 +1505,10 @@ diff --git a/connectivity/wlan/core/gen4m/mgmt/fils.c b/connectivity/wlan/core/g
  	}
  
 diff --git a/connectivity/wlan/core/gen4m/nan/nan_sec.c b/connectivity/wlan/core/gen4m/nan/nan_sec.c
+index 1cc0e40..f50eaa6 100644
 --- a/connectivity/wlan/core/gen4m/nan/nan_sec.c
 +++ b/connectivity/wlan/core/gen4m/nan/nan_sec.c
-@@ -637,8 +637,8 @@
+@@ -637,8 +637,8 @@ nan_sec_wpa_eapol_key_mic(const u8 *key, size_t key_len, u32 cipher,
  	dumpMemory8((uint8_t *)buf, len);
  
  	if (cipher == NAN_CIPHER_SUITE_ID_NCS_SK_GCM_256) {
@@ -1453,7 +1519,7 @@ diff --git a/connectivity/wlan/core/gen4m/nan/nan_sec.c b/connectivity/wlan/core
  			       __func__);
  			return WLAN_STATUS_FAILURE;
  		}
-@@ -648,8 +648,8 @@
+@@ -648,8 +648,8 @@ nan_sec_wpa_eapol_key_mic(const u8 *key, size_t key_len, u32 cipher,
  		dumpMemory8(mic, NCS_SK_256_MIC_LEN);
  	} else {
  		/* NAN_CIPHER_SUITE_ID_NCS_SK_CCM_128 */
@@ -1465,9 +1531,10 @@ diff --git a/connectivity/wlan/core/gen4m/nan/nan_sec.c b/connectivity/wlan/core
  			return WLAN_STATUS_FAILURE;
  		}
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c
+index 4a1e3b4..c190dde 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c
-@@ -6353,10 +6353,18 @@
+@@ -6353,10 +6353,18 @@ int mtk_uninit_ap_role(struct GLUE_INFO *prGlueInfo,
  
  #if (CFG_SUPPORT_DFS_MASTER == 1)
  #if KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
@@ -1486,7 +1553,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  {
  #if CFG_ENABLE_WIFI_DIRECT && CFG_ENABLE_WIFI_DIRECT_CFG_80211
  	struct GLUE_INFO *prGlueInfo = NULL;
-@@ -7312,7 +7320,14 @@
+@@ -7312,7 +7320,14 @@ int mtk_cfg_tdls_oper(struct wiphy *wiphy,
  	return mtk_cfg80211_tdls_oper(wiphy, ndev, peer, oper);
  }
  
@@ -1502,23 +1569,23 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  int mtk_cfg_tdls_mgmt(struct wiphy *wiphy,
  		      struct net_device *dev,
  		      const u8 *peer, u8 action_code, u8 dialog_token,
-@@ -8394,9 +8409,15 @@
+@@ -8394,9 +8409,15 @@ int mtk_cfg_start_ap(struct wiphy *wiphy,
  	return mtk_p2p_cfg80211_start_ap(wiphy, dev, settings);
  }
  
 +#if KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE
- int mtk_cfg_change_beacon(struct wiphy *wiphy,
- 			  struct net_device *dev,
-+			  struct cfg80211_ap_update *info)
-+#else
 +int mtk_cfg_change_beacon(struct wiphy *wiphy,
 +			  struct net_device *dev,
++			  struct cfg80211_ap_update *info)
++#else
+ int mtk_cfg_change_beacon(struct wiphy *wiphy,
+ 			  struct net_device *dev,
  			  struct cfg80211_beacon_data *info)
 +#endif
  {
  	struct GLUE_INFO *prGlueInfo = NULL;
  
-@@ -8413,10 +8434,15 @@
+@@ -8413,10 +8434,15 @@ int mtk_cfg_change_beacon(struct wiphy *wiphy,
  		return -EFAULT;
  	}
  #endif
@@ -1535,7 +1602,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  int mtk_cfg_stop_ap(struct wiphy *wiphy, struct net_device *dev,
  	unsigned int link_id)
  #else
-@@ -8441,8 +8467,12 @@
+@@ -8441,8 +8467,12 @@ int mtk_cfg_stop_ap(struct wiphy *wiphy, struct net_device *dev)
  	return mtk_p2p_cfg80211_stop_ap(wiphy, dev);
  }
  
@@ -1549,7 +1616,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  {
  	struct GLUE_INFO *prGlueInfo = NULL;
  
-@@ -8458,7 +8488,8 @@
+@@ -8458,7 +8488,8 @@ int mtk_cfg_set_wiphy_params(struct wiphy *wiphy,
  	return mtk_p2p_cfg80211_set_wiphy_params(wiphy, changed);
  }
  
@@ -1559,23 +1626,23 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
  			     struct net_device *dev,
  			     unsigned int link_id,
-@@ -8490,9 +8521,15 @@
+@@ -8490,9 +8521,15 @@ int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
  			mask);
  }
  
 +#if KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE
- int mtk_cfg_set_txpower(struct wiphy *wiphy,
++int mtk_cfg_set_txpower(struct wiphy *wiphy,
 +			struct wireless_dev *wdev, int radio_idx,
 +			enum nl80211_tx_power_setting type, int mbm)
 +#else
-+int mtk_cfg_set_txpower(struct wiphy *wiphy,
+ int mtk_cfg_set_txpower(struct wiphy *wiphy,
  			struct wireless_dev *wdev,
  			enum nl80211_tx_power_setting type, int mbm)
 +#endif
  {
  	struct GLUE_INFO *prGlueInfo = NULL;
  
-@@ -8512,9 +8549,14 @@
+@@ -8512,9 +8549,14 @@ int mtk_cfg_set_txpower(struct wiphy *wiphy,
  	return mtk_p2p_cfg80211_set_txpower(wiphy, wdev, type, mbm);
  }
  
@@ -1593,9 +1660,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c b/connectivity/
  	struct GLUE_INFO *prGlueInfo = NULL;
  
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_coredump.c b/connectivity/wlan/core/gen4m/os/linux/gl_coredump.c
+index dc8a8f9..006a6c2 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_coredump.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_coredump.c
-@@ -200,8 +200,7 @@
+@@ -200,8 +200,7 @@ static int coredump_add_cdev(struct coredump_ctx *ctx)
  		goto unregister_chrdev_region;
  	}
  
@@ -1606,9 +1674,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_coredump.c b/connectivity/
  		DBGLOG(INIT, ERROR,
  			"class_create failed, ret: %d\n",
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_fw_dev.c b/connectivity/wlan/core/gen4m/os/linux/gl_fw_dev.c
+index 94201cd..35c910c 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_fw_dev.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_fw_dev.c
-@@ -239,8 +239,7 @@
+@@ -239,8 +239,7 @@ int FwLogDevInit(void)
  	if (result < 0)
  		goto free_dev;
  
@@ -1619,9 +1688,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_fw_dev.c b/connectivity/wl
  	if (KAL_IS_ERR(gIndexDev->driver_class)) {
  		result = -ENOMEM;
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_fw_log.c b/connectivity/wlan/core/gen4m/os/linux/gl_fw_log.c
+index ef9299c..b8a03a5 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_fw_log.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_fw_log.c
-@@ -263,8 +263,7 @@
+@@ -263,8 +263,7 @@ int fw_log_wifi_inf_init(void)
  		goto unregister_chrdev_region;
  	}
  
@@ -1632,9 +1702,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_fw_log.c b/connectivity/wl
  		DBGLOG(INIT, ERROR,
  			"class_create failed, ret: %d\n",
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_ics.c b/connectivity/wlan/core/gen4m/os/linux/gl_ics.c
+index 218a25d..69c9cf7 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_ics.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_ics.c
-@@ -359,8 +359,7 @@
+@@ -359,8 +359,7 @@ int IcsInit(void)
  	if (result < 0)
  		goto free_dev;
  
@@ -1645,6 +1716,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_ics.c b/connectivity/wlan/
  	if (KAL_IS_ERR(gIcsDev->driver_class)) {
  		result = -ENOMEM;
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
+index 9e32e13..9034e76 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
 @@ -43,6 +43,9 @@
@@ -1657,19 +1729,18 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #include <net/sch_generic.h>
  #include <linux/skbuff.h>
  #include <linux/module.h>
-@@ -70,7 +73,11 @@
+@@ -70,6 +73,10 @@
  #if (CFG_WLAN_ATF_SUPPORT == 1)
  #include <linux/arm-smccc.h>
  #include <linux/soc/mediatek/mtk_sip_svc.h>
 +
 +#ifndef MTK_SIP_KERNEL_WLAN_CONTROL
 +#define MTK_SIP_KERNEL_WLAN_CONTROL MTK_SIP_SMC_CMD(0x535)
- #endif
 +#endif
+ #endif
  
  #if (CFG_SUPPORT_TX_PWR_ENV == 1)
- #include "rlm.h"
-@@ -1878,7 +1885,9 @@
+@@ -1878,7 +1885,9 @@ uint32_t kal_is_skb_gro(struct ADAPTER *prAdapter, uint8_t ucBssIdx)
  static inline void napi_gro_flush_list(struct napi_struct *napi)
  {
  	napi_gro_flush(napi, false);
@@ -1680,7 +1751,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	if (napi->rx_count) {
  		netif_receive_skb_list(&napi->rx_list);
  		INIT_LIST_HEAD(&napi->rx_list);
-@@ -1921,7 +1930,10 @@
+@@ -1921,7 +1930,10 @@ void kal_gro_flush(struct ADAPTER *prAdapter)
  		prWifiVar->ucGROFlushTimeout)) {
  		napi_gro_flush(&prGlueInfo->napi, false);
  		DBGLOG_LIMITED(INIT, TRACE, "napi_gro_flush.\n");
@@ -1692,7 +1763,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  		prGlueInfo->u4PendingFlushNum =
  			prGlueInfo->napi.rx_count;
  #else
-@@ -6697,7 +6709,7 @@
+@@ -6697,7 +6709,7 @@ u_int8_t kalSetTimer(struct GLUE_INFO *prGlueInfo,
  		mod_timer(&prGlueInfo->tickfn,
  			  jiffies + u4Interval * HZ / MSEC_PER_SEC);
  	} else {
@@ -1701,7 +1772,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  
  		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ /
  					     MSEC_PER_SEC;
-@@ -6723,7 +6735,7 @@
+@@ -6723,7 +6735,7 @@ u_int8_t kalCancelTimer(struct GLUE_INFO *prGlueInfo)
  
  	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
  
@@ -1710,7 +1781,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  		return TRUE;
  	else
  		return FALSE;
-@@ -6849,7 +6861,7 @@
+@@ -6849,7 +6861,7 @@ void kalTimeoutHandler(unsigned long arg)
  {
  #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
  	struct GLUE_INFO *prGlueInfo =
@@ -1719,7 +1790,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #else
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)arg;
  #endif
-@@ -8483,7 +8495,7 @@
+@@ -8483,7 +8495,7 @@ u_int8_t kalSendUevent(const char *src)
  	DBGLOG(INIT, INFO, "Send UEvent = %s", src);
  
  	/*send uevent*/
@@ -1728,7 +1799,16 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	if (event_string[0] == '\0') { /*string is null*/
  		return FALSE;
  	}
-@@ -11495,7 +11507,7 @@
+@@ -10375,7 +10387,7 @@ static uint32_t kalPerMonUpdate(struct ADAPTER *prAdapter)
+ 	" MgmtSub[%s]" \
+ 	"\n"
+ 
+-	DBGLOG(SW4, INFO, TEMP_LOG_TEMPLATE,
++	DBGLOG(SW4, TRACE, TEMP_LOG_TEMPLATE,
+ 		period,	(unsigned long long) perf->ulThroughput,
+ 		(unsigned long long) (perf->ulThroughput >> 20),
+ 		(unsigned long long) ((perf->ulThroughput >> 10) & BITS(0, 9)),
+@@ -11495,7 +11507,7 @@ int32_t kalPerMonSetForceEnableFlag(uint8_t uFlag)
  	return 0;
  }
  
@@ -1737,7 +1817,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
  enum ENUM_WLAN_FB_EVENT kalGetMtkDispEvent(const uint8_t *fn,
  	unsigned long event, void *data)
-@@ -11556,7 +11568,7 @@
+@@ -11556,7 +11568,7 @@ static int wlan_fb_notifier_callback(struct notifier_block
  	if (!prGlueInfo)
  		goto end;
  
@@ -1746,7 +1826,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
  	eEvent = kalGetMtkDispEvent(__func__, event, data);
  #else /* CFG_MTK_ANDROID_WMT */
-@@ -11600,7 +11612,7 @@
+@@ -11600,7 +11612,7 @@ int32_t kalFbNotifierReg(struct GLUE_INFO *prGlueInfo)
  
  	wlan_fb_notifier_priv_data = prGlueInfo;
  
@@ -1755,7 +1835,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
  	i4Ret = mtk_disp_notifier_register("wlan_fb_notifier",
  			&wlan_fb_notifier);
-@@ -11617,7 +11629,7 @@
+@@ -11617,7 +11629,7 @@ int32_t kalFbNotifierReg(struct GLUE_INFO *prGlueInfo)
  
  void kalFbNotifierUnReg(void)
  {
@@ -1764,7 +1844,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  	KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
  	mtk_disp_notifier_unregister(&wlan_fb_notifier);
  #else
-@@ -11727,7 +11739,7 @@
+@@ -11727,7 +11739,7 @@ void kalIndicateChannelSwitch(struct GLUE_INFO *prGlueInfo,
  		linkIdx, 0);
  #endif
  #else
@@ -1773,7 +1853,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #endif
  	/* Check SAP channel */
  	p2pFuncSwitchSapChannel(prGlueInfo->prAdapter);
-@@ -13355,7 +13367,7 @@
+@@ -13355,7 +13367,7 @@ void kalSetThreadSchPolicyPriority(struct GLUE_INFO *prGlueInfo)
  }
  
  #if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
@@ -1782,7 +1862,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #endif
  
  #if CFG_SUPPORT_RX_GRO
-@@ -13405,7 +13417,7 @@
+@@ -13405,7 +13417,7 @@ uint8_t kalRxGroInit(struct net_device *prDev)
  void kalNapiThreadedInit(struct GLUE_INFO *prGlueInfo)
  {
  #if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
@@ -1791,7 +1871,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  		prGlueInfo->napi_thread = NULL;
  		DBGLOG(INIT, ERROR, "Napi Threaded Init Fail\n");
  	} else {
-@@ -13429,12 +13441,14 @@
+@@ -13429,12 +13441,14 @@ uint8_t kalNapiInit(struct GLUE_INFO *prGlueInfo)
  	spin_lock_init(&prGlueInfo->napi_spinlock);
  	skb_queue_head_init(&prGlueInfo->rRxNapiSkbQ);
  	/* use dummy device to register napi */
@@ -1809,7 +1889,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  			kalNapiPoll, NAPI_POLL_WEIGHT);
  #endif
  #if CFG_SUPPORT_RX_NAPI_THREADED
-@@ -13447,6 +13461,8 @@
+@@ -13447,6 +13461,8 @@ uint8_t kalNapiInit(struct GLUE_INFO *prGlueInfo)
  uint8_t kalNapiUninit(struct GLUE_INFO *prGlueInfo)
  {
  	netif_napi_del(&prGlueInfo->napi);
@@ -1818,7 +1898,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #if CFG_SUPPORT_RX_NAPI_THREADED
  	kalNapiThreadedUninit(prGlueInfo);
  #endif /* CFG_SUPPORT_RX_NAPI_THREADED */
-@@ -14111,7 +14127,7 @@
+@@ -14111,7 +14127,7 @@ void kalTpeTimeoutHandler(unsigned long ulData)
  #endif
  {
  #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
@@ -1827,7 +1907,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #else
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)ulData;
  #endif
-@@ -14181,7 +14197,7 @@
+@@ -14181,7 +14197,7 @@ void kalTpeUninit(struct GLUE_INFO *prGlueInfo)
  	if (!prAdapter->rWifiVar.ucTpEnhanceEnable)
  		return;
  
@@ -1836,7 +1916,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  }
  
  int kalTpeProcess(struct GLUE_INFO *prGlueInfo,
-@@ -14274,7 +14290,7 @@
+@@ -14274,7 +14290,7 @@ int kalTpeProcess(struct GLUE_INFO *prGlueInfo,
  			prGlueInfo->u4TpeTimeout) {
  			/* Timeout already, flush out directly. */
  			if (timer_pending(&prGlueInfo->rTpeTimer))
@@ -1845,7 +1925,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  			kalTpeFlush(prGlueInfo);
  			kalSetEvent(prGlueInfo);
  		} else {
-@@ -14371,7 +14387,7 @@
+@@ -14371,7 +14387,7 @@ void kalTxDirectTimerCheckSkbQ(unsigned long data)
  {
  #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
  	struct GLUE_INFO *prGlueInfo =
@@ -1854,7 +1934,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #else
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
  #endif
-@@ -14390,7 +14406,7 @@
+@@ -14390,7 +14406,7 @@ void kalTxDirectTimerCheckHifQ(unsigned long data)
  
  #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
  	struct GLUE_INFO *prGlueInfo =
@@ -1863,7 +1943,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  #else
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)data;
  #endif
-@@ -15939,8 +15955,8 @@
+@@ -15939,8 +15955,8 @@ void kalTxDirectUninit(struct GLUE_INFO *prGlueInfo)
  
  	if (HAL_IS_TX_DIRECT(prAdapter)) {
  		if (prAdapter->fgTxDirectInited) {
@@ -1875,22 +1955,22 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/
  		}
  	}
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_p2p_kal.c b/connectivity/wlan/core/gen4m/os/linux/gl_p2p_kal.c
+index 2581c37..064bc2e 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_p2p_kal.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_p2p_kal.c
-@@ -2712,8 +2712,11 @@
+@@ -2712,7 +2712,10 @@ void kalP2pIndicateChnlSwitchStarted(struct ADAPTER *prAdapter,
  		chandef.center_freq1,
  		chandef.center_freq2);
  
 -#if (KERNEL_VERSION(6, 3, 0) <= CFG80211_VERSION_CODE)
 +#if (KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE)
- 	cfg80211_ch_switch_started_notify(prNetdevice, &chandef,
++	cfg80211_ch_switch_started_notify(prNetdevice, &chandef,
 +				  ucLinkIdx, ucCsaCount, fgQuiet);
 +#elif (KERNEL_VERSION(6, 3, 0) <= CFG80211_VERSION_CODE)
-+	cfg80211_ch_switch_started_notify(prNetdevice, &chandef,
+ 	cfg80211_ch_switch_started_notify(prNetdevice, &chandef,
  				  ucLinkIdx, ucCsaCount, fgQuiet, 0);
  #elif (KERNEL_VERSION(6, 1, 0) <= CFG80211_VERSION_CODE) && \
- 	(CFG_ADVANCED_80211_MLO == 1)
-@@ -2886,7 +2889,7 @@
+@@ -2886,7 +2889,7 @@ void kalP2pIndicateChnlSwitch(struct ADAPTER *prAdapter,
  		linkIdx, 0);
  #endif
  #else
@@ -1900,9 +1980,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_p2p_kal.c b/connectivity/w
  	netif_carrier_on(prNetdevice);
  	netif_tx_wake_all_queues(prNetdevice);
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_sa_log.c b/connectivity/wlan/core/gen4m/os/linux/gl_sa_log.c
+index 8165a3f..66790dc 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_sa_log.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_sa_log.c
-@@ -382,8 +382,7 @@
+@@ -382,8 +382,7 @@ int SalogInit(void)
  	if (result < 0)
  		goto free_dev;
  
@@ -1913,9 +1994,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_sa_log.c b/connectivity/wl
  	if (KAL_IS_ERR(gSaDev->driver_class)) {
  		result = -ENOMEM;
 diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_sys_lock.c b/connectivity/wlan/core/gen4m/os/linux/gl_sys_lock.c
+index 4d94750..e1c2c5c 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/gl_sys_lock.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/gl_sys_lock.c
-@@ -71,7 +71,7 @@
+@@ -71,7 +71,7 @@ static void wfsys_lock_release_trace(void)
  	uint64_t end_time_nsec;
  	uint64_t timeout;
  
@@ -1925,6 +2007,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_sys_lock.c b/connectivity/
  	end_time_sec = local_clock();
  	end_time_nsec = do_div(end_time_sec, NSEC_PER_SEC) / MSEC_PER_SEC;
 diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c b/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
+index 8a4a7b2..04ff5d5 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c
 @@ -39,6 +39,7 @@
@@ -1935,7 +2018,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c b/connectivity/
  #include <linux/of_reserved_mem.h>
  
  #include "mt66xx_reg.h"
-@@ -455,7 +456,7 @@
+@@ -455,7 +456,7 @@ exit:
  	return ret;
  }
  
@@ -1944,7 +2027,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c b/connectivity/
  {
  	struct mt66xx_hif_driver_data *prDriverData =
  		platform_get_drvdata(pdev);
-@@ -465,7 +466,6 @@
+@@ -465,7 +466,6 @@ static int mtk_axi_remove(struct platform_device *pdev)
  	halFreeHifMem(pdev);
  	emi_mem_uninit(prChipInfo, pdev);
  	platform_set_drvdata(pdev, NULL);
@@ -1952,15 +2035,16 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/axi/axi.c b/connectivity/
  }
  
  static int mtk_axi_suspend(struct platform_device *pdev,
-@@ -821,4 +821,3 @@
+@@ -821,4 +821,3 @@ void glBusFuncOff(void)
  	hifAxiRemove();
  	g_fgDriverProbed = FALSE;
  }
 -
 diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c b/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
+index 4f43491..77349d4 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
-@@ -1715,7 +1715,7 @@
+@@ -1715,7 +1715,7 @@ void halHifSwInfoUnInit(struct GLUE_INFO *prGlueInfo)
  	prBusInfo = prChipInfo->bus_info;
  	prSwWfdmaInfo = &prBusInfo->rSwWfdmaInfo;
  
@@ -1969,7 +2053,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c b/conne
  #if (CFG_SUPPORT_TX_DATA_DELAY == 1)
  	hrtimer_cancel(&prHifInfo->rTxDelayTimer);
  #endif
-@@ -4390,7 +4390,7 @@
+@@ -4390,7 +4390,7 @@ void halHwRecoveryTimeout(unsigned long arg)
  #endif
  {
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
@@ -1978,7 +2062,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c b/conne
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)prHif->rSerTimerData;
  #else
  	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)arg;
-@@ -4638,7 +4638,7 @@
+@@ -4638,7 +4638,7 @@ void halHwRecoveryFromError(struct ADAPTER *prAdapter)
  
  	case ERR_RECOV_WAIT_MCU_NORMAL:
  		if (u4Status & ERROR_DETECT_MCU_NORMAL_STATE) {
@@ -1987,7 +2071,17 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c b/conne
  #if (CFG_SUPPORT_ADHOC) || (CFG_ENABLE_WIFI_DIRECT)
  			/* update Beacon frame if operating in AP mode. */
  			DBGLOG(HAL, INFO, "SER(T) Host re-initialize BCN\n");
+@@ -6286,7 +6286,7 @@ void halDumpHifStats(struct ADAPTER *prAdapter)
+ 			" txdelay[0x%lx]",
+ 			prHifInfo->ulTxDataTimeout);
+ #endif /* CFG_SUPPORT_TX_DATA_DELAY == 1 */
+-	DBGLOG(HAL, INFO, "%s\n", buf);
++	DBGLOG(HAL, TRACE, "%s\n", buf);
+ 	kalMemFree(buf, VIR_MEM_TYPE, u4BufferSize);
+ 
+ #if (CFG_WFD_SCC_BALANCE_SUPPORT == 1)
 diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hif_mem.c b/connectivity/wlan/core/gen4m/os/linux/hif/common/hif_mem.c
+index ae09007..c485f80 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/hif/common/hif_mem.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/hif/common/hif_mem.c
 @@ -25,6 +25,7 @@
@@ -1999,6 +2093,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hif_mem.c b/connec
  #include <linux/of_irq.h>
  #include <linux/of_address.h>
 diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c b/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c
+index a5aae0b..db19f3d 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c
 @@ -39,6 +39,7 @@
@@ -2009,7 +2104,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c b/connectivit
  #include <linux/of_reserved_mem.h>
  #include <linux/of_irq.h>
  #include <linux/of_address.h>
-@@ -1026,7 +1027,7 @@
+@@ -1026,7 +1027,7 @@ exit:
  	return ret;
  }
  
@@ -2018,7 +2113,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c b/connectivit
  {
  #if (CFG_MTK_ANDROID_WMT == 1)
  	struct mt66xx_hif_driver_data *prDriverData =
-@@ -1045,7 +1046,6 @@
+@@ -1045,7 +1046,6 @@ static int mtk_axi_remove(struct platform_device *pdev)
  	kalReleaseHifSkbList();
  #endif
  	platform_set_drvdata(pdev, NULL);
@@ -2027,9 +2122,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/pcie/pcie.c b/connectivit
  
  /*----------------------------------------------------------------------------*/
 diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h
+index 17a58b1..f3181ef 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h
 +++ b/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h
-@@ -467,7 +467,8 @@
+@@ -467,7 +467,8 @@ int mtk_cfg_change_iface(struct wiphy *wiphy,
  			 enum nl80211_iftype type, u32 *flags,
  			 struct vif_params *params);
  #endif
@@ -2039,7 +2135,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/conne
  int mtk_cfg_add_key(struct wiphy *wiphy,
  		    struct net_device *ndev, int link_id, u8 key_index,
  		    bool pairwise, const u8 *mac_addr,
-@@ -503,7 +504,8 @@
+@@ -503,7 +504,8 @@ int mtk_cfg_set_default_mgmt_key(struct wiphy *wiphy,
  		struct net_device *ndev, u8 key_index);
  #endif
  
@@ -2049,7 +2145,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/conne
  int mtk_cfg_set_default_beacon_key(struct wiphy *wiphy,
  		struct net_device *ndev, int link_id, u8 key_index);
  #else
-@@ -557,7 +559,15 @@
+@@ -557,7 +559,15 @@ int mtk_cfg_tdls_oper(struct wiphy *wiphy,
  		      struct net_device *ndev,
  		      u8 *peer, enum nl80211_tdls_operation oper);
  #endif
@@ -2066,35 +2162,32 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/conne
  int mtk_cfg_tdls_mgmt(struct wiphy *wiphy,
  		      struct net_device *ndev,
  		      const u8 *peer, u8 action_code, u8 dialog_token,
-@@ -711,10 +721,16 @@
+@@ -711,7 +721,13 @@ int mtk_cfg_testmode_cmd(struct wiphy *wiphy, void *data,
  #endif	/* CONFIG_NL80211_TESTMODE */
  
  #if (CFG_SUPPORT_DFS_MASTER == 1)
 -#if KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
 +#if KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE
- int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
- 				  struct net_device *dev,
- 				  struct cfg80211_chan_def *chandef,
-+				  unsigned int cac_time_ms,
-+				  int link_id);
-+#elif KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
 +int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
 +				  struct net_device *dev,
 +				  struct cfg80211_chan_def *chandef,
- 				  unsigned int cac_time_ms);
- #else
++				  unsigned int cac_time_ms,
++				  int link_id);
++#elif KERNEL_VERSION(3, 15, 0) <= CFG80211_VERSION_CODE
  int mtk_cfg_start_radar_detection(struct wiphy *wiphy,
-@@ -747,18 +763,30 @@
+ 				  struct net_device *dev,
+ 				  struct cfg80211_chan_def *chandef,
+@@ -747,18 +763,30 @@ int mtk_cfg_disassoc(struct wiphy *wiphy,
  int mtk_cfg_start_ap(struct wiphy *wiphy,
  		     struct net_device *dev,
  		     struct cfg80211_ap_settings *settings);
 +#if KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE
- int mtk_cfg_change_beacon(struct wiphy *wiphy,
- 			  struct net_device *dev,
-+			  struct cfg80211_ap_update *info);
-+#else
 +int mtk_cfg_change_beacon(struct wiphy *wiphy,
 +			  struct net_device *dev,
++			  struct cfg80211_ap_update *info);
++#else
+ int mtk_cfg_change_beacon(struct wiphy *wiphy,
+ 			  struct net_device *dev,
  			  struct cfg80211_beacon_data *info);
 -#if (CFG_ADVANCED_80211_MLO == 1)
 +#endif
@@ -2118,19 +2211,19 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/conne
  int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
  			     struct net_device *dev,
  			     unsigned int link_id,
-@@ -770,12 +798,21 @@
+@@ -770,12 +798,21 @@ int mtk_cfg_set_bitrate_mask(struct wiphy *wiphy,
  			     const u8 *peer,
  			     const struct cfg80211_bitrate_mask *mask);
  #endif
 +#if KERNEL_VERSION(6, 18, 0) <= CFG80211_VERSION_CODE
- int mtk_cfg_set_txpower(struct wiphy *wiphy,
++int mtk_cfg_set_txpower(struct wiphy *wiphy,
 +			struct wireless_dev *wdev, int radio_idx,
 +			enum nl80211_tx_power_setting type, int mbm);
 +int mtk_cfg_get_txpower(struct wiphy *wiphy,
 +			struct wireless_dev *wdev, int radio_idx,
 +			unsigned int link_id, int *dbm);
 +#else
-+int mtk_cfg_set_txpower(struct wiphy *wiphy,
+ int mtk_cfg_set_txpower(struct wiphy *wiphy,
  			struct wireless_dev *wdev,
  			enum nl80211_tx_power_setting type, int mbm);
  int mtk_cfg_get_txpower(struct wiphy *wiphy,
@@ -2141,9 +2234,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_cfg80211.h b/conne
  
  int mtk_cfg80211_update_ft_ies(struct wiphy *wiphy, struct net_device *dev,
 diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h b/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h
+index 9e2ee22..4e2fcf1 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h
 +++ b/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h
-@@ -225,7 +225,10 @@
+@@ -225,7 +225,10 @@ extern struct ADAPTER *g_prAdapter;
  #endif
  #include <linux/time.h>
  #include <linux/fb.h>
@@ -2155,7 +2249,7 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h b/connectivit
  	KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
  #include "mtk_disp_notify.h"
  #endif
-@@ -876,7 +879,7 @@
+@@ -876,7 +879,7 @@ struct GLUE_INFO {
  #endif /* CFG_SUPPORT_TASKLET_FREE_MSDU */
  
  #if CFG_SUPPORT_RX_GRO
@@ -2165,9 +2259,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/include/gl_os.h b/connectivit
  	OS_SYSTIME tmGROFlushTimeout;
  	spinlock_t napi_spinlock;
 diff --git a/connectivity/wlan/core/gen4m/os/linux/plat/mt6878/plat_priv.c b/connectivity/wlan/core/gen4m/os/linux/plat/mt6878/plat_priv.c
+index f07e41c..8e99682 100644
 --- a/connectivity/wlan/core/gen4m/os/linux/plat/mt6878/plat_priv.c
 +++ b/connectivity/wlan/core/gen4m/os/linux/plat/mt6878/plat_priv.c
-@@ -119,16 +119,12 @@
+@@ -119,16 +119,12 @@ void kalSetTaskUtilMinPct(int pid, unsigned int min)
  		attr.sched_util_max = (blc_1024 << 10) / 1280;
  	}
  
@@ -2188,9 +2283,10 @@ diff --git a/connectivity/wlan/core/gen4m/os/linux/plat/mt6878/plat_priv.c b/con
  	}
  }
 diff --git a/connectivity/wlan/core/gen4m/reset/reset.c b/connectivity/wlan/core/gen4m/reset/reset.c
+index b5c1f5a..e1d750c 100644
 --- a/connectivity/wlan/core/gen4m/reset/reset.c
 +++ b/connectivity/wlan/core/gen4m/reset/reset.c
-@@ -343,7 +343,7 @@
+@@ -343,7 +343,7 @@ static void resetkoTimeoutHandler(unsigned long arg)
  #endif
  {
  #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
@@ -2199,7 +2295,7 @@ diff --git a/connectivity/wlan/core/gen4m/reset/reset.c b/connectivity/wlan/core
  #else
  	struct FsmEntity *fsm = (struct FsmEntity *)arg;
  #endif
-@@ -377,7 +377,7 @@
+@@ -377,7 +377,7 @@ void resetkoCancleTimer(struct FsmEntity *fsm)
  	}
  	MR_Info("[%s] %s\n", fsm->name, __func__);
  
@@ -2209,9 +2305,10 @@ diff --git a/connectivity/wlan/core/gen4m/reset/reset.c b/connectivity/wlan/core
  }
  
 diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c
+index 72e22a9..d3330fa 100644
 --- a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c
 +++ b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c
-@@ -123,7 +123,7 @@
+@@ -123,7 +123,7 @@ hmac_sha256_vector(const u8 *key, size_t key_len, size_t num_elem,
  }
  
  /**
@@ -2220,7 +2317,7 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c b/connect
   * @key: Key for HMAC operations
   * @key_len: Length of the key in bytes
   * @data: Pointers to the data area
-@@ -132,7 +132,7 @@
+@@ -132,7 +132,7 @@ hmac_sha256_vector(const u8 *key, size_t key_len, size_t num_elem,
   * Returns: 0 on success, -1 on failure
   */
  int
@@ -2229,7 +2326,7 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c b/connect
  	    u8 *mac) {
  	return hmac_sha256_vector(key, key_len, 1, &data, &data_len, mac);
  }
-@@ -172,7 +172,7 @@
+@@ -172,7 +172,7 @@ void caculate_pmkid(u8 *key, u8 *IMAC, u8 *RMAC, u8 *serviceName, u8 *pmkid)
  	os_memcpy(pmkIdSrc+post, RMAC, 6);
  	post += 6;
  	os_memcpy(pmkIdSrc+post, aucServiceID, 6);
@@ -2239,9 +2336,10 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha256.c b/connect
  
  }
 diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c
+index 7e5402d..c0d5e0c 100644
 --- a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c
 +++ b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c
-@@ -30,7 +30,7 @@
+@@ -30,7 +30,7 @@ sha384_vector(size_t num_elem, const u8 *addr[], const size_t *len, u8 *mac) {
  	struct sha384_state ctx;
  	size_t i;
  
@@ -2250,7 +2348,7 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c 
  	for (i = 0; i < num_elem; i++)
  		if (sha384_process(&ctx, addr[i], len[i]))
  			return -1;
-@@ -52,7 +52,7 @@
+@@ -52,7 +52,7 @@ sha384_vector(size_t num_elem, const u8 *addr[], const size_t *len, u8 *mac) {
   *   @return CRYPT_OK if successful
   */
  void
@@ -2260,9 +2358,10 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384-internal.c 
  	md->length = 0;
  	md->state[0] = CONST64(0xcbbb9d5dc1059ed8);
 diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c
+index 73b633a..cce750e 100644
 --- a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c
 +++ b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c
-@@ -81,7 +81,7 @@
+@@ -81,7 +81,7 @@ hmac_sha384_vector(const u8 *key, size_t key_len, size_t num_elem,
  }
  
  /**
@@ -2271,7 +2370,7 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c b/connect
   * @key: Key for HMAC operations
   * @key_len: Length of the key in bytes
   * @data: Pointers to the data area
-@@ -90,7 +90,7 @@
+@@ -90,7 +90,7 @@ hmac_sha384_vector(const u8 *key, size_t key_len, size_t num_elem,
   * Returns: 0 on success, -1 on failure
   */
  int
@@ -2281,9 +2380,10 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha384.c b/connect
  	return hmac_sha384_vector(key, key_len, 1, &data, &data_len, mac);
  }
 diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c
+index 995cc3a..41e3d0b 100644
 --- a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c
 +++ b/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c
-@@ -30,7 +30,7 @@
+@@ -30,7 +30,7 @@ sha512_vector(size_t num_elem, const u8 *addr[], const size_t *len, u8 *mac) {
  	struct nan_rdf_sha512_state ctx;
  	size_t i;
  
@@ -2292,7 +2392,7 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c 
  	for (i = 0; i < num_elem; i++)
  		if (sha512_process(&ctx, addr[i], len[i]))
  			return -1;
-@@ -156,7 +156,7 @@
+@@ -156,7 +156,7 @@ sha512_compress(struct nan_rdf_sha512_state *md, unsigned char *buf) {
   *   @return CRYPT_OK if successful
   */
  void
@@ -2301,39 +2401,3 @@ diff --git a/connectivity/wlan/core/gen4m/wpa_supp/src/crypto/sha512-internal.c 
  	md->curlen = 0;
  	md->length = 0;
  	md->state[0] = CONST64(0x6a09e667f3bcc908);
-diff --git a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c b/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
---- a/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
-+++ b/connectivity/wlan/core/gen4m/os/linux/gl_kal.c
-@@ -10375,7 +10375,7 @@ static uint32_t kalPerMonUpdate(struct ADAPTER *prAdapter)
- 	" MgmtSub[%s]" \
- 	"\n"
- 
--	DBGLOG(SW4, INFO, TEMP_LOG_TEMPLATE,
-+	DBGLOG(SW4, TRACE, TEMP_LOG_TEMPLATE,
- 		period,	(unsigned long long) perf->ulThroughput,
- 		(unsigned long long) (perf->ulThroughput >> 20),
- 		(unsigned long long) ((perf->ulThroughput >> 10) & BITS(0, 9)),
-diff --git a/connectivity/wlan/core/gen4m/common/wlan_lib.c b/connectivity/wlan/core/gen4m/common/wlan_lib.c
---- a/connectivity/wlan/core/gen4m/common/wlan_lib.c
-+++ b/connectivity/wlan/core/gen4m/common/wlan_lib.c
-@@ -13592,7 +13592,7 @@ uint32_t wlanLinkQualityMonitor(struct GLUE_INFO *prGlueInfo, bool bFgIsOid)
- 	wlanCustomMonitorFunction(prAdapter, prLinkQualityInfo, ucBssIndex);
- #endif
- 
--	DBGLOG(SW4, INFO,
-+	DBGLOG(SW4, TRACE,
- 	       "Link Quality: Tx(rate:%u, total:%lu, retry:%lu, fail:%lu, RTS fail:%lu, ACK fail:%lu), Rx(rate:%u, total:%lu, dup:%u, error:%lu), PER(%u), Congestion(idle slot:%lu, diff:%lu, AwakeDur:%u)\n",
- 	       prLinkQualityInfo->u4CurTxRate, /* current tx link speed */
- 	       prLinkQualityInfo->u8TxTotalCount, /* tx total packages */
-diff --git a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c b/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
---- a/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
-+++ b/connectivity/wlan/core/gen4m/os/linux/hif/common/hal_pdma.c
-@@ -6286,7 +6286,7 @@ void halDumpHifStats(struct ADAPTER *prAdapter)
- 			" txdelay[0x%lx]",
- 			prHifInfo->ulTxDataTimeout);
- #endif /* CFG_SUPPORT_TX_DATA_DELAY == 1 */
--	DBGLOG(HAL, INFO, "%s\n", buf);
-+	DBGLOG(HAL, TRACE, "%s\n", buf);
- 	kalMemFree(buf, VIR_MEM_TYPE, u4BufferSize);
- 
- #if (CFG_WFD_SCC_BALANCE_SUPPORT == 1)
