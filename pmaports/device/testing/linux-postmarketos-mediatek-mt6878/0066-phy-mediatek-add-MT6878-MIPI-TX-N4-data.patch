@@ -14,10 +14,10 @@ This adds no device-tree node or runtime activation.
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 ---
  drivers/phy/mediatek/Makefile                 |   1 +
- .../phy/mediatek/phy-mtk-mipi-dsi-mt6878.c    | 152 ++++++++++++++++++
+ .../phy/mediatek/phy-mtk-mipi-dsi-mt6878.c    | 153 ++++++++++++++++++
  drivers/phy/mediatek/phy-mtk-mipi-dsi.c       |   1 +
  drivers/phy/mediatek/phy-mtk-mipi-dsi.h       |   1 +
- 4 files changed, 155 insertions(+)
+ 4 files changed, 156 insertions(+)
  create mode 100644 drivers/phy/mediatek/phy-mtk-mipi-dsi-mt6878.c
 
 diff --git a/drivers/phy/mediatek/Makefile b/drivers/phy/mediatek/Makefile
@@ -35,7 +35,7 @@ new file mode 100644
 index 0000000..1ad51f0
 --- /dev/null
 +++ b/drivers/phy/mediatek/phy-mtk-mipi-dsi-mt6878.c
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,153 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MediaTek MT6878 MIPI TX N4 D-PHY
@@ -142,17 +142,18 @@ index 0000000..1ad51f0
 +	writel(0x3fff0100, base + MIPITX_LANE_CON);
 +}
 +
-+static long mtk_mipi_tx_mt6878_pll_round_rate(struct clk_hw *hw,
-+					      unsigned long rate,
-+					      unsigned long *prate)
++static int mtk_mipi_tx_mt6878_pll_determine_rate(struct clk_hw *hw,
++					       struct clk_rate_request *req)
 +{
-+	return clamp_val(rate, 125000000, 2500000000UL);
++	req->rate = clamp_val(req->rate, 125000000, 2500000000UL);
++
++	return 0;
 +}
 +
 +static const struct clk_ops mtk_mipi_tx_mt6878_pll_ops = {
 +	.prepare = mtk_mipi_tx_mt6878_pll_prepare,
 +	.unprepare = mtk_mipi_tx_mt6878_pll_unprepare,
-+	.round_rate = mtk_mipi_tx_mt6878_pll_round_rate,
++	.determine_rate = mtk_mipi_tx_mt6878_pll_determine_rate,
 +	.set_rate = mtk_mipi_tx_pll_set_rate,
 +	.recalc_rate = mtk_mipi_tx_pll_recalc_rate,
 +};
