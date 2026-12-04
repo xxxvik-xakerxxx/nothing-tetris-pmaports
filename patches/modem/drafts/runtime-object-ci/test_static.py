@@ -42,10 +42,10 @@ def parent_patch_state(workflow):
             raise ValueError('Integration drift: neither forward nor reverse check passes')
         block = (
             r"(?m)^(?P<indent> +)if \[ '\$\{\{ inputs\.research_owner_smoke \}\}' = true \]; then\n"
-            r"(?P=indent)  python3 ci/kernel-object-smoke\.py --research-owners\n"
+            r"(?P=indent)  python3 ci/kernel-object-smoke\.py --research-owners --archive-cache /tmp/tetris-kernel-archive\n"
             r"(?P=indent)  " + re.escape(helper) + r"\n"
             r"(?P=indent)else\n"
-            r"(?P=indent)  python3 ci/kernel-object-smoke\.py\n"
+            r"(?P=indent)  python3 ci/kernel-object-smoke\.py --archive-cache /tmp/tetris-kernel-archive\n"
             r"(?P=indent)fi$")
         if workflow.count(helper) != 1 or len(re.findall(block, workflow)) != 1:
             raise ValueError('Helper must occur exactly once inside the research branch')
@@ -130,8 +130,8 @@ class ObjectTests(unittest.TestCase):
             applied.replace(helper_line, ''),
             applied + helper_line,
             applied.replace(helper_line, '').replace(
-                '            python3 ci/kernel-object-smoke.py\n',
-                '            python3 ci/kernel-object-smoke.py\n' + helper_line),
+                '            python3 ci/kernel-object-smoke.py --archive-cache /tmp/tetris-kernel-archive\n',
+                '            python3 ci/kernel-object-smoke.py --archive-cache /tmp/tetris-kernel-archive\n' + helper_line),
             applied.replace('--research-owners', '--wrong-owners'),
             applied.replace('linux-headers git', 'linux-headers'),
         )
