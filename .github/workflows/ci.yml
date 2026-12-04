@@ -623,6 +623,8 @@ jobs:
   kernel-object-smoke:
     if: ${{ inputs.kernel_smoke_only || (github.event_name != 'pull_request' && !inputs.validation_only) }}
     runs-on: ubuntu-latest
+    outputs:
+      archive_cache_key: ${{ steps.kernel_archive.outputs.cache-primary-key }}
     container:
       # Official Alpine 3.23.3 amd64; identical manifest verified on Google's mirror.
       image: mirror.gcr.io/library/alpine:3.23.3@sha256:59855d3dceb3ae53991193bd03301e082b2a7faa56a514b03527ae0ec2ce3a95
@@ -634,12 +636,17 @@ jobs:
       - uses: actions/checkout@v6
       - name: Trust the checked-out CI workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Read pinned kernel archive checksum
+        id: kernel_source
+        run: |
+          python3 -B ci/kernel-object-smoke.py --plan-only |
+            python3 -c 'import json, sys; print("sha512=" + json.load(sys.stdin)["archive_sha512"])' >> "$GITHUB_OUTPUT"
       - name: Restore verified kernel archive cache
         id: kernel_archive
         uses: actions/cache/restore@v5
         with:
           path: /tmp/tetris-kernel-archive
-          key: kernel-smoke-source-v1-${{ hashFiles('pmaports/device/testing/linux-postmarketos-mediatek-mt6878/APKBUILD') }}
+          key: kernel-source-v2-${{ steps.kernel_source.outputs.sha512 }}
       - name: Compile isolated AArch64 candidate objects
         id: kernel_candidates
         run: |
@@ -756,6 +763,14 @@ jobs:
           restore-keys: |
             pmb-${{ runner.os }}-${{ hashFiles('pmaports-patches/**', 'pmaports/device/testing/device-nothing-tetris/**', 'pmaports/device/testing/firmware-nothing-tetris/**', 'pmaports/device/testing/linux-postmarketos-mediatek-mt6878/**', 'ci/pmbootstrap-aarch64.cfg') }}-
             pmb-${{ runner.os }}-
+      - name: Restore kernel archive verified by object smoke
+        uses: actions/cache/restore@v5
+        with:
+          path: /tmp/tetris-kernel-archive
+          key: ${{ needs.kernel-object-smoke.outputs.archive_cache_key }}
+          fail-on-cache-miss: true
+      - name: Seed pmbootstrap kernel distfile
+        run: cp /tmp/tetris-kernel-archive/*.tar.gz /pmwork/work/cache_distfiles/
       - name: Build kernel package
         run: |
           # Set package-local cleanup policy after abuild's global defaults.
