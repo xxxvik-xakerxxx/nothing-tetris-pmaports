@@ -204,7 +204,7 @@ index 0000000..921598e
 +/* No supply phandle is attached until both providers have a live contract. */
 diff --git a/drivers/clk/mediatek/clk-mt6878-mfg.c b/drivers/clk/mediatek/clk-mt6878-mfg.c
 new file mode 100644
-index 0000000..fa910c1
+index 0000000..c8bf830
 --- /dev/null
 +++ b/drivers/clk/mediatek/clk-mt6878-mfg.c
 @@ -0,0 +1,137 @@
@@ -287,7 +287,7 @@ index 0000000..fa910c1
 +	if (!clk_data)
 +		return -ENOMEM;
 +
-+	ret = mtk_clk_register_plls(node, desc->plls, desc->num_plls,
++	ret = mtk_clk_register_plls(&pdev->dev, desc->plls, desc->num_plls,
 +				    clk_data);
 +	if (ret)
 +		goto free_clk_data;
