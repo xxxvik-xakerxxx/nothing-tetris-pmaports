@@ -1,8 +1,9 @@
 # Co-Maintainer: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 maintainer="BotchedRPR <igor.belwon@mentallysanemainliners.org>"
 pkgname=linux-postmarketos-mediatek-mt6878
-pkgver=7.2.0
-pkgrel=4
+# Keep upgrades from the older Tetris 7.2.1 APKs; the source pin is Linux 7.2.0.
+pkgver=7.2.1
+pkgrel=191
 pkgdesc="Mainline Linux kernel for MediaTek MT6878 devices"
 arch="aarch64"
 _carch="arm64"
