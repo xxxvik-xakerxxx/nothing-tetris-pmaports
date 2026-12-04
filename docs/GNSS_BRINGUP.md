@@ -8,10 +8,14 @@ provider or production autostart. Installed versions live in
 ## Implemented boundary
 
 The package uses stock-derived v051 from Nothing OS 4.1 connectivity commit
-`e96f60dc081ae3525ef43d4bcf0ee5ee97e53835`. Patch 0020 supplies the platform
-device; firmware is `connsys_gnss_mt6878_mt6631.bin`. The explicit
+`e96f60dc081ae3525ef43d4bcf0ee5ee97e53835`. The `mt6878-gnss.patch` supplies the
+platform device; firmware is `connsys_gnss_mt6878_mt6631.bin`.
 `nothing-tetris-gnss-transport.service` registers transport without opening
 links. No modem driver is required for this narrow gate.
+
+The 7.2 module includes nonblocking TX and the read-only session snapshot
+(`ioctl 31`) used by `gnss-l1-retained`. It rejects a deep stop without DSP and
+sleep-state acknowledgments. Clean power-off and a position fix remain unverified.
 
 The loader must publish GPS EMI 0x86a00000/0x100000 after secure mapping.
 v051's ATF identifier is `MTK_SIP_SMC_CMD(0x537)`. Defining it for compilation

@@ -1,11 +1,74 @@
-Subject: [PATCH] mt6878: Port the v051 GNSS data link with bounded reads, audited read-only UAPI and no unverified LNA control.
+Subject: [PATCH] mt6878: Port v051 GNSS transport and checked DSP suspend
 ---
 
 diff --git a/connectivity/gps/data_link/gps_each_link.c b/connectivity/gps/data_link/gps_each_link.c
-index 37d4ab5..4d145fc 100644
+index 37d4ab5..0391c4d 100644
 --- a/connectivity/gps/data_link/gps_each_link.c
 +++ b/connectivity/gps/data_link/gps_each_link.c
-@@ -693,6 +693,9 @@ int gps_each_link_read_with_timeout(enum gps_dl_link_id_enum link_id,
+@@ -346,9 +346,7 @@ int gps_each_link_close_or_suspend(enum gps_dl_link_id_enum link_id,
+ 	case LINK_RESUMING:
+ 	case LINK_RESETTING:
+ 		if (hw_suspend) {
+-			if (state == LINK_SUSPENDING)
+-				retval = 0;
+-			else if (state == LINK_RESUMING)
++			if (state == LINK_SUSPENDING || state == LINK_RESUMING)
+ 				retval = -EBUSY;
+ 			else
+ 				retval = -EINVAL;
+@@ -542,6 +540,10 @@ int gps_each_link_hw_resume(enum gps_dl_link_id_enum link_id, bool revert_for_mv
+ 			retval = -EINVAL;
+ 			break;
+ 		}
++		if (!gps_each_link_get_bool_flag(link_id, LINK_CLOSE_RESULT_OKAY)) {
++			retval = -EIO;
++			break;
++		}
+ 
+ 		okay = gps_each_link_change_state_from(link_id, LINK_SUSPENDED, LINK_RESUMING);
+ 		if (!okay) {
+@@ -594,10 +596,20 @@ int gps_each_link_write(enum gps_dl_link_id_enum link_id,
+ int gps_each_link_write_with_opt(enum gps_dl_link_id_enum link_id,
+ 	unsigned char *buf, unsigned int len, bool wait_tx_done)
+ {
+-	struct gps_each_link *p = gps_dl_link_get(link_id);
++	return gps_each_link_write_with_options(link_id, buf, len, wait_tx_done, false);
++}
++
++int gps_each_link_write_with_options(enum gps_dl_link_id_enum link_id,
++	unsigned char *buf, unsigned int len, bool wait_tx_done, bool nonblocking)
++{
++	struct gps_each_link *p;
+ 	enum GDL_RET_STATUS gdl_ret;
+ 	long sigval = 0;
+ 
++	if (nonblocking && !len)
++		return 0;
++
++	p = gps_dl_link_get(link_id);
+ 	if (NULL == p)
+ 		return -EINVAL;
+ 
+@@ -619,6 +631,8 @@ int gps_each_link_write_with_opt(enum gps_dl_link_id_enum link_id,
+ 
+ 		if (gdl_ret == GDL_OKAY) {
+ 			gps_dl_link_event_send(GPS_DL_EVT_LINK_WRITE, link_id);
++			if (nonblocking)
++				return 0;
+ #if (GPS_DL_NO_USE_IRQ == 1)
+ 			if (wait_tx_done) {
+ 				do {
+@@ -633,6 +647,9 @@ int gps_each_link_write_with_opt(enum gps_dl_link_id_enum link_id,
+ 			return 0;
+ 		} else if (gdl_ret == GDL_FAIL_NOSPACE || gdl_ret == GDL_FAIL_BUSY ||
+ 			gdl_ret == GDL_FAIL_NOENTRY) {
++			if (nonblocking)
++				return -EAGAIN;
++
+ 			/* TODO: */
+ 			/* 1. note: BUSY stands for others thread is do write, it should be impossible */
+ 			/* - If wait on BUSY, should wake up the waitings or return eno_again? */
+@@ -693,6 +710,9 @@ int gps_each_link_read_with_timeout(enum gps_dl_link_id_enum link_id,
  
  			return data_len;
  		} else if (gdl_ret == GDL_FAIL_NODATA) {
@@ -15,11 +78,75 @@ index 37d4ab5..4d145fc 100644
  			GDL_LOGXD_DRW(link_id, "gdl_dma_buf_get no data and wait");
  #if (GPS_DL_NO_USE_IRQ == 1)
  			gdl_ret = gps_dl_hal_wait_and_handle_until_usrt_has_data(
+diff --git a/connectivity/gps/data_link/hal/gps_dl_power_ctrl.c b/connectivity/gps/data_link/hal/gps_dl_power_ctrl.c
+index a0310f6..ecf99b2 100644
+--- a/connectivity/gps/data_link/hal/gps_dl_power_ctrl.c
++++ b/connectivity/gps/data_link/hal/gps_dl_power_ctrl.c
+@@ -195,6 +195,7 @@ int gps_dl_hal_link_power_ctrl_inner(enum gps_dl_link_id_enum link_id,
+ 	enum gps_dl_hal_power_ctrl_op_enum op)
+ {
+ 	int dsp_ctrl_ret;
++	bool suspend_failed;
+ 
+ 	if (1 == op) {
+ 		/* GPS common */
+@@ -274,9 +275,9 @@ int gps_dl_hal_link_power_ctrl_inner(enum gps_dl_link_id_enum link_id,
+ 				g_gps_dsp_off_ret_array[link_id] = gps_dl_hw_gps_dsp_ctrl(GPS_L5_DSP_ENTER_DSTOP);
+ 		}
+ 
+-		/*force adie off when enter deep stop mode timeout*/
+-		if ((g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID0] != 0) ||
+-				(g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID1] != 0)) {
++		suspend_failed = g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID0] ||
++				 g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID1];
++		if (suspend_failed) {
+ 			GDL_LOGXE(link_id, "l1 ret = %d, l5 ret = %d, enter deep stop mode with force adie off",
+ 				g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID0],
+ 				g_gps_dsp_off_ret_array[GPS_DATA_LINK_ID1]);
+@@ -286,7 +287,7 @@ int gps_dl_hal_link_power_ctrl_inner(enum gps_dl_link_id_enum link_id,
+ 		gps_dl_lna_pin_ctrl(link_id, false, false);
+ 		gps_dl_set_res_enable(link_id, GPS_DUAL_COMMON_LEAVE_DPSTOP_DPSLEEP, false, false);
+ 		gps_dl_set_res_enable(link_id, GPS_DUAL_SET_HW_WAKEUP_SRC, true, false);
+-		return 0;
++		return suspend_failed ? -1 : 0;
+ 	} else if (0 == op) {
+ 		if (g_gps_dsp_on_array[link_id]) {
+ 			g_gps_dsp_on_array[link_id] = false;
 diff --git a/connectivity/gps/data_link/hal/gps_dsp_fsm.c b/connectivity/gps/data_link/hal/gps_dsp_fsm.c
-index 6f83061..bab64ce 100644
+index 6f83061..402b841 100644
 --- a/connectivity/gps/data_link/hal/gps_dsp_fsm.c
 +++ b/connectivity/gps/data_link/hal/gps_dsp_fsm.c
-@@ -338,11 +338,11 @@ void gps_dsp_fsm(enum gps_dsp_event_t evt, enum gps_dl_link_id_enum link_id)
+@@ -17,6 +17,7 @@
+ #endif
+ 
+ #include "gps_dsp_fsm.h"
++#include <linux/compiler.h>
+ #include "gps_dl_log.h"
+ #include "gps_each_link.h"
+ #include "gps_dl_name_list.h"
+@@ -75,6 +76,12 @@ enum gps_dsp_state_t gps_dsp_history_state_get(enum gps_dl_link_id_enum link_id,
+ 	return p_item->state;
+ }
+ 
++enum gps_dsp_state_t gps_dsp_state_snapshot(enum gps_dl_link_id_enum link_id)
++{
++	ASSERT_LINK_ID(link_id, GPS_DSP_ST_MAX);
++	return READ_ONCE(g_gps_dsp_state[link_id]);
++}
++
+ enum gps_dsp_state_t gps_dsp_state_get(enum gps_dl_link_id_enum link_id)
+ {
+ 	return g_gps_dsp_state[link_id];
+@@ -145,7 +152,7 @@ void gps_dsp_state_change_to(enum gps_dsp_state_t next_state, enum gps_dl_link_i
+ 		/* gps_ctrl_timer_stop(); */
+ 	}
+ 
+-	g_gps_dsp_state[link_id] = next_state;
++	WRITE_ONCE(g_gps_dsp_state[link_id], next_state);
+ 	g_gps_dsp_state_change_tick[link_id] = gps_dl_tick_get();
+ 
+ 	/* record history for checking */
+@@ -338,11 +345,11 @@ void gps_dsp_fsm(enum gps_dsp_event_t evt, enum gps_dl_link_id_enum link_id)
  
  _last_check:
  	if (abnormal_flag) {
@@ -33,6 +160,18 @@ index 6f83061..bab64ce 100644
  			gps_dl_dsp_state_name(last_state), gps_dl_dsp_event_name(evt),
  			gps_dl_dsp_state_name(gps_dsp_state_get(link_id)));
  	}
+diff --git a/connectivity/gps/data_link/hal/inc/gps_dsp_fsm.h b/connectivity/gps/data_link/hal/inc/gps_dsp_fsm.h
+index a8f404e..052d6bc 100644
+--- a/connectivity/gps/data_link/hal/inc/gps_dsp_fsm.h
++++ b/connectivity/gps/data_link/hal/inc/gps_dsp_fsm.h
+@@ -105,6 +105,7 @@ struct gps_dsp_state_history_struct_t {
+ bool gps_dsp_state_is_dump_needed_for_reset_done(enum gps_dl_link_id_enum link_id);
+ enum gps_dsp_state_t gps_dsp_history_state_get(enum gps_dl_link_id_enum link_id, unsigned int item_index);
+ enum gps_dsp_state_t gps_dsp_state_get(enum gps_dl_link_id_enum link_id);
++enum gps_dsp_state_t gps_dsp_state_snapshot(enum gps_dl_link_id_enum link_id);
+ void gps_dsp_state_change_to(enum gps_dsp_state_t state, enum gps_dl_link_id_enum link_id);
+ bool gps_dsp_state_is(enum gps_dsp_state_t state, enum gps_dl_link_id_enum link_id);
+ 
 diff --git a/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c b/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c
 index ae0aba4..c757f06 100644
 --- a/connectivity/gps/data_link/hw/gps_dl_hw_atf_mvcd.c
@@ -46,6 +185,56 @@ index ae0aba4..c757f06 100644
  {
  	struct arm_smccc_res res;
  	enum gps_dl_hw_mvcd_dsp_type dsp_type;
+diff --git a/connectivity/gps/data_link/hw/gps_dl_hw_atf_power_ctrl.c b/connectivity/gps/data_link/hw/gps_dl_hw_atf_power_ctrl.c
+index dd37753..f769785 100644
+--- a/connectivity/gps/data_link/hw/gps_dl_hw_atf_power_ctrl.c
++++ b/connectivity/gps/data_link/hw/gps_dl_hw_atf_power_ctrl.c
+@@ -339,7 +339,8 @@ int gps_dl_hw_set_cfg_dsp_mem_and_dsp_off(enum dsp_ctrl_enum ctrl,
+ 	if (ctrl == GPS_L1_DSP_OFF || ctrl == GPS_L5_DSP_OFF)
+ 		return 0;
+ 
+-	gps_dl_hw_dep_poll_gps_sleep_state(link_id);
++	if (!gps_dl_hw_dep_poll_gps_sleep_state(link_id) && !ret)
++		return -1;
+ 	return ret;
+ }
+ 
+@@ -347,6 +348,7 @@ int gps_dl_hw_gps_dsp_ctrl(enum dsp_ctrl_enum ctrl)
+ {
+ 	bool poll_okay = false;
+ 	bool dsp_off_done = false;
++	int ret;
+ 
+ 	switch (ctrl) {
+ 	case GPS_L1_DSP_ON:
+@@ -377,11 +379,8 @@ int gps_dl_hw_gps_dsp_ctrl(enum dsp_ctrl_enum ctrl)
+ 		gps_dl_hw_usrt_ctrl(GPS_DATA_LINK_ID0,
+ 			false, gps_dl_is_dma_enabled(), gps_dl_is_1byte_mode());
+ 		gps_dl_hw_gps_pwr_stat_ctrl(ctrl);
+-		gps_dl_hw_set_cfg_dsp_mem_and_dsp_off(ctrl, GPS_DATA_LINK_ID0);
+-		if (dsp_off_done)
+-			return 0;
+-		else
+-			return -1;
++		ret = gps_dl_hw_set_cfg_dsp_mem_and_dsp_off(ctrl, GPS_DATA_LINK_ID0);
++		return dsp_off_done ? ret : -1;
+ 
+ 	case GPS_L5_DSP_ON:
+ 	case GPS_L5_DSP_EXIT_DSTOP:
+@@ -411,11 +410,8 @@ int gps_dl_hw_gps_dsp_ctrl(enum dsp_ctrl_enum ctrl)
+ 		gps_dl_hw_usrt_ctrl(GPS_DATA_LINK_ID1,
+ 			false, gps_dl_is_dma_enabled(), gps_dl_is_1byte_mode());
+ 		gps_dl_hw_gps_pwr_stat_ctrl(ctrl);
+-		gps_dl_hw_set_cfg_dsp_mem_and_dsp_off(ctrl, GPS_DATA_LINK_ID1);
+-		if (dsp_off_done)
+-			return 0;
+-		else
+-			return -1;
++		ret = gps_dl_hw_set_cfg_dsp_mem_and_dsp_off(ctrl, GPS_DATA_LINK_ID1);
++		return dsp_off_done ? ret : -1;
+ 
+ 	default:
+ 		return -1;
 diff --git a/connectivity/gps/data_link/hw/gps_dl_hw_gps.c b/connectivity/gps/data_link/hw/gps_dl_hw_gps.c
 index bd1c965..09766d4 100644
 --- a/connectivity/gps/data_link/hw/gps_dl_hw_gps.c
@@ -111,6 +300,20 @@ index d5bf70d..5922ea6 100644
  
  enum conn_smc_opid {
  	/* gps_hw_ops */
+diff --git a/connectivity/gps/data_link/inc/gps_each_link.h b/connectivity/gps/data_link/inc/gps_each_link.h
+index 380383d..77d8599 100644
+--- a/connectivity/gps/data_link/inc/gps_each_link.h
++++ b/connectivity/gps/data_link/inc/gps_each_link.h
+@@ -211,6 +211,9 @@ int gps_each_link_write(enum gps_dl_link_id_enum link_id,
+ 	unsigned char *buf, unsigned int len);
+ int gps_each_link_write_with_opt(enum gps_dl_link_id_enum link_id,
+ 	unsigned char *buf, unsigned int len, bool wait_tx_done);
++/* nonblocking skips capacity and completion waits for this call only. */
++int gps_each_link_write_with_options(enum gps_dl_link_id_enum link_id,
++	unsigned char *buf, unsigned int len, bool wait_tx_done, bool nonblocking);
+ int gps_each_link_read(enum gps_dl_link_id_enum link_id,
+ 	unsigned char *buf, unsigned int len);
+ int gps_each_link_read_with_timeout(enum gps_dl_link_id_enum link_id,
 diff --git a/connectivity/gps/data_link/lib/gps_dl_dma_buf.c b/connectivity/gps/data_link/lib/gps_dl_dma_buf.c
 index 9e8d120..7ce1627 100644
 --- a/connectivity/gps/data_link/lib/gps_dl_dma_buf.c
@@ -131,6 +334,76 @@ index 9e8d120..7ce1627 100644
  		return gdl_ret;
  	}
  
+diff --git a/connectivity/gps/data_link/link/gps_dl_link_event_proc.c b/connectivity/gps/data_link/link/gps_dl_link_event_proc.c
+index 8c6aa3a..d902cae 100644
+--- a/connectivity/gps/data_link/link/gps_dl_link_event_proc.c
++++ b/connectivity/gps/data_link/link/gps_dl_link_event_proc.c
+@@ -166,21 +166,12 @@ void gps_dl_link_event_proc(enum gps_dl_link_event_id evt,
+ 			dsp_state = gps_dsp_state_get(link_id);
+ 			GDL_LOGXW(link_id, "enter dpstop with dsp state = %s",
+ 				gps_dl_dsp_state_name(dsp_state));
+-
+-			if (GPS_DSP_ST_RESET_DONE != dsp_state) {
+-				gps_dl_link_close_ack(link_id, false, true);
+-				break;
+-			}
+ 		}
+ 
+-		if ((GPS_DSP_ST_WORKING != dsp_state) && (GPS_DSP_ST_RESET_DONE != dsp_state) &&
+-			(GPS_DSP_ST_WAKEN_UP != dsp_state)) {
+-			/* TODO: ever working check */
++		if (dsp_state != GPS_DSP_ST_RESET_DONE) {
+ 			GDL_LOGXE(link_id, "not enter dpstop due to dsp state = %s",
+ 				gps_dl_dsp_state_name(dsp_state));
+-
+-			/* TODO: ack fail */
+-			gps_dl_link_close_ack(link_id, true, true);
++			gps_dl_link_close_ack(link_id, false, true);
+ 			break;
+ 		}
+ 
+@@ -188,17 +179,19 @@ void gps_dl_link_event_proc(enum gps_dl_link_event_id evt,
+ 			gps_each_link_get_bool_flag(link_id, LINK_SUSPEND_TO_CLK_EXT));
+ 
+ 		gps_dl_link_pre_off_setting(link_id);
+-		/* TODO: handle fail */
+-		gps_dl_hal_link_power_ctrl(link_id, GPS_DL_HAL_ENTER_DPSTOP);
++		ret = gps_dl_hal_link_power_ctrl(link_id, GPS_DL_HAL_ENTER_DPSTOP);
++		if (ret) {
++			gps_dl_link_close_ack(link_id, false, true);
++			break;
++		}
+ 		gps_dsp_fsm(GPS_DSP_EVT_HW_STOP_REQ, link_id);
+ 		gps_each_link_context_clear(link_id);
+ #if GPS_DL_ON_LINUX
+ 		gps_dma_buf_reset(&p_link->tx_dma_buf);
+ 		gps_dma_buf_reset(&p_link->rx_dma_buf);
+ #endif
+-		gps_dl_link_close_ack(link_id, true, true);
+-
+ 		gps_dl_link_post_enter_dpstop_setting(link_id);
++		gps_dl_link_close_ack(link_id, true, true);
+ 		break;
+ 	case GPS_DL_EVT_LINK_DSP_ROM_READY_TIMEOUT:
+ 		/* check again mcub not ready triggered */
+diff --git a/connectivity/gps/data_link/link/gps_dl_link_sync.c b/connectivity/gps/data_link/link/gps_dl_link_sync.c
+index 56e9e5e..631c803 100644
+--- a/connectivity/gps/data_link/link/gps_dl_link_sync.c
++++ b/connectivity/gps/data_link/link/gps_dl_link_sync.c
+@@ -242,12 +242,12 @@ void gps_dl_link_close_ack(enum gps_dl_link_id_enum link_id, bool okay, bool hw_
+ 	GDL_LOGXD_ONF(link_id, "hw_suspend = %d", hw_suspend);
+ 
+ 	gps_each_link_take_big_lock(link_id, GDL_LOCK_FOR_CLOSE_DONE);
++	gps_each_link_set_bool_flag(link_id, LINK_CLOSE_RESULT_OKAY, okay);
+ 	if (hw_suspend)
+ 		gps_each_link_change_state_from(link_id, LINK_SUSPENDING, LINK_SUSPENDED);
+ 	else
+ 		gps_each_link_change_state_from(link_id, LINK_CLOSING, LINK_CLOSED);
+ 
+-	gps_each_link_set_bool_flag(link_id, LINK_CLOSE_RESULT_OKAY, okay);
+ 	gps_dl_link_wake_up(&p->waitables[GPS_DL_WAIT_OPEN_CLOSE]);
+ 	gps_each_link_give_big_lock(link_id);
+ }
 diff --git a/connectivity/gps/data_link/linux/gps_dl_emi.c b/connectivity/gps/data_link/linux/gps_dl_emi.c
 index ae5a283..6706975 100644
 --- a/connectivity/gps/data_link/linux/gps_dl_emi.c
@@ -398,28 +671,31 @@ index e289af7..874676c 100644
  }
  
 diff --git a/connectivity/gps/data_link/linux/gps_each_device.c b/connectivity/gps/data_link/linux/gps_each_device.c
-index 125fa28..b06ad07 100644
+index 125fa28..7ccb176 100644
 --- a/connectivity/gps/data_link/linux/gps_each_device.c
 +++ b/connectivity/gps/data_link/linux/gps_each_device.c
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,9 @@
   * Copyright (c) 2019 - 2021 MediaTek Inc.
   */
  #include <asm/arch_timer.h>
++#include <linux/compiler.h>
++#include "uapi/gpsdl_v051_session.h"
 +#include <linux/build_bug.h>
  #include "gps_each_device.h"
  #include "gps_each_link.h"
  #include "gps_dsp_fsm.h"
-@@ -20,6 +21,9 @@
+@@ -20,6 +23,10 @@
  #include "gps_dl_linux_clock_mng.h"
  #endif
  
 +static_assert(sizeof(struct gpsdl_v051_boot_time) == 16);
 +static_assert(sizeof(struct gpsdl_v051_bootup_info) == 20);
++static_assert(sizeof(struct gpsdl_v051_session_snapshot) == 32);
 +
  static ssize_t gps_each_device_read(struct file *filp,
  	char __user *buf, size_t count, loff_t *f_pos)
  {
-@@ -30,7 +34,12 @@ static ssize_t gps_each_device_read(struct file *filp,
+@@ -30,7 +37,12 @@ static ssize_t gps_each_device_read(struct file *filp,
  	enum gps_dl_link_id_enum link_id;
  	bool print_log = false;
  
@@ -432,7 +708,7 @@ index 125fa28..b06ad07 100644
  	pid = current->pid;
  	link_id = (enum gps_dl_link_id_enum)dev->index;
  
-@@ -43,7 +52,11 @@ static ssize_t gps_each_device_read(struct file *filp,
+@@ -43,7 +55,11 @@ static ssize_t gps_each_device_read(struct file *filp,
  	}
  	gps_each_link_rec_read(link_id, pid, count, DRW_ENTER);
  
@@ -445,7 +721,46 @@ index 125fa28..b06ad07 100644
  	if (retlen > 0) {
  		retval = copy_to_user(buf, &dev->i_buf[0], retlen);
  		if (retval != 0) {
-@@ -225,7 +238,7 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+@@ -71,7 +87,12 @@ static ssize_t gps_each_device_write(struct file *filp,
+ 	enum gps_dl_link_id_enum link_id;
+ 	bool print_log = false;
+ 
++	if (!count)
++		return 0;
++
+ 	dev = (struct gps_each_device *)filp->private_data;
++	if (count > sizeof(dev->o_buf))
++		count = sizeof(dev->o_buf);
+ 	pid = current->pid;
+ 	link_id = (enum gps_dl_link_id_enum)dev->index;
+ 
+@@ -85,11 +106,7 @@ static ssize_t gps_each_device_write(struct file *filp,
+ 	gps_each_link_rec_write(link_id, pid, count, DRW_ENTER);
+ 
+ 	if (count > 0) {
+-		if (count > GPS_DATA_PATH_BUF_MAX) {
+-			GDL_LOGXW_DRW(link_id, "len = %ld is too long", count);
+-			copy_size = GPS_DATA_PATH_BUF_MAX;
+-		} else
+-			copy_size = count;
++		copy_size = count;
+ 
+ 		retval = copy_from_user(&dev->o_buf[0], &buf[0], copy_size);
+ 		if (retval != 0) {
+@@ -97,7 +114,11 @@ static ssize_t gps_each_device_write(struct file *filp,
+ 				copy_size, retval);
+ 			retlen = -EFAULT;
+ 		} else {
+-			retval = gps_each_link_write(link_id, &dev->o_buf[0], copy_size);
++			if (filp->f_flags & O_NONBLOCK)
++				retval = gps_each_link_write_with_options(link_id,
++					&dev->o_buf[0], copy_size, true, true);
++			else
++				retval = gps_each_link_write(link_id, &dev->o_buf[0], copy_size);
+ 			if (retval == 0)
+ 				retlen = copy_size;
+ 			else
+@@ -225,7 +246,7 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
  #define GPSDL_IOC_RTC_FLAG             10
  #define GPSDL_IOC_CO_CLOCK_FLAG        11
  #define GPSDL_IOC_TRIGGER_ASSERT       12
@@ -454,7 +769,7 @@ index 125fa28..b06ad07 100644
  #define GPSDL_IOC_TAKE_GPS_WAKELOCK    14
  #define GPSDL_IOC_GIVE_GPS_WAKELOCK    15
  #define GPSDL_IOC_GET_GPS_LNA_PIN      16
-@@ -234,12 +247,12 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+@@ -234,21 +255,60 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
  #define GPSDL_IOC_GPS_HW_RESUME        19
  #define GPSDL_IOC_GPS_LISTEN_RST_EVT   20
  #define GPSDL_IOC_GPS_GET_MD_STATUS    21
@@ -469,7 +784,47 @@ index 125fa28..b06ad07 100644
  #if 0
  #define GPSDL_IOC_GPS_EAP_SAP_TIMESYNC 29
  #endif
-@@ -248,7 +261,7 @@ static int gps_each_device_hw_suspend(enum gps_dl_link_id_enum link_id, bool nee
+ #define GPSDL_IOC_GET_PLATFORM_CLOCK_FREQ     30
+ 
++static int gps_each_device_session_snapshot(struct gps_each_device *dev, unsigned long arg)
++{
++	struct gpsdl_v051_session_snapshot result = {
++		.abi_version = GPSDL_V051_SESSION_ABI,
++		.size = sizeof(result),
++	};
++	struct gps_each_link *link;
++	enum gps_dl_link_id_enum id;
++	enum gps_dsp_state_t before;
++
++	if (!dev || dev->index < 0 || (unsigned int)dev->index >= GPS_DATA_LINK_NUM)
++		return -ENODEV;
++	if (!arg)
++		return -EINVAL;
++	if (!READ_ONCE(dev->is_open))
++		return -ENOTCONN;
++	id = (enum gps_dl_link_id_enum)dev->index;
++	link = gps_dl_link_get(id);
++	if (!link)
++		return -ENODEV;
++	before = gps_dsp_state_snapshot(id);
++	gps_each_link_spin_lock_take(id, GPS_DL_SPINLOCK_FOR_LINK_STATE);
++	result.link_id = id;
++	result.session_id = READ_ONCE(link->session_id);
++	result.link_state = READ_ONCE(link->state_for_user);
++	gps_each_link_spin_lock_give(id, GPS_DL_SPINLOCK_FOR_LINK_STATE);
++	result.dsp_state = gps_dsp_state_snapshot(id);
++	if (!READ_ONCE(dev->is_open))
++		return -ENOTCONN;
++	if (before != result.dsp_state)
++		return -EAGAIN;
++	/* No lock covers the DSP and link together. Return samples, not a claim
++	 * of atomicity, readiness authorization or a successful firmware action.
++	 */
++	if (copy_to_user((void __user *)arg, &result, sizeof(result)))
++		return -EFAULT;
++	return 0;
++}
++
  static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsigned long arg, bool is_compat)
  {
  	struct gps_each_device *dev; /* device information */
@@ -478,7 +833,16 @@ index 125fa28..b06ad07 100644
  	unsigned long flags;
  	int retval;
  	unsigned int md2gps_status = 0;
-@@ -438,7 +451,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+@@ -268,6 +328,8 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+ 	UINT32 gps_lna_pin = 0;
+ #endif
+ 	switch (cmd) {
++	case GPSDL_V051_IOC_SESSION_SNAPSHOT:
++		return gps_each_device_session_snapshot(dev, arg);
+ 	case GPSDL_IOC_TRIGGER_ASSERT:
+ 		/* Trigger FW assert for debug */
+ 		GDL_LOGXW_DRW(dev->index, "GPSDL_IOC_TRIGGER_ASSERT, reason = %ld", arg);
+@@ -438,7 +500,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
  		gps_boot_time.arch_counter = arch_counter_get_cntvct();
  		#endif
  		local_irq_restore(flags);
@@ -487,7 +851,7 @@ index 125fa28..b06ad07 100644
  			GDL_LOGXI_ONF(dev->index,
  			"GPSDL_IOC_GPS_GET_BOOT_TIME: copy_to_user error");
  			retval = -EFAULT;
-@@ -449,7 +462,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+@@ -449,7 +511,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
  		break;
  	case GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO:
  	{
@@ -496,7 +860,7 @@ index 125fa28..b06ad07 100644
  
  		if (!dev->is_open) {
  			retval = -EFAULT;
-@@ -469,7 +482,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
+@@ -469,7 +531,7 @@ static int gps_each_device_ioctl_inner(struct file *filp, unsigned int cmd, unsi
  	}
  	case GPSDL_IOC_GPS_GET_CWDSP_BOOTUP_INFO:
  	{
@@ -505,7 +869,7 @@ index 125fa28..b06ad07 100644
  
  		if (!dev->is_open) {
  			retval = -EFAULT;
-@@ -567,7 +580,7 @@ int gps_dl_cdev_setup(struct gps_each_device *dev, int index)
+@@ -567,7 +629,7 @@ int gps_dl_cdev_setup(struct gps_each_device *dev, int index)
  		return result;
  	}
  
@@ -514,7 +878,7 @@ index 125fa28..b06ad07 100644
  	if (IS_ERR(dev->cls)) {
  		GDL_LOGE("class_create fail on %s", dev->cfg.dev_name);
  		return -1;
-@@ -598,4 +611,3 @@ void gps_dl_cdev_cleanup(struct gps_each_device *dev, int index)
+@@ -598,4 +660,3 @@ void gps_dl_cdev_cleanup(struct gps_each_device *dev, int index)
  
  	cdev_del(&dev->cdev);
  }
@@ -632,6 +996,42 @@ index 0000000..1919e0c
 +};
 +
 +#endif /* _UAPI_GPSDL_V051_H */
+diff --git a/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051_session.h b/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051_session.h
+new file mode 100644
+index 0000000..e8724be
+--- /dev/null
++++ b/connectivity/gps/data_link/linux/inc/uapi/gpsdl_v051_session.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
++#ifndef _UAPI_GPSDL_V051_SESSION_H
++#define _UAPI_GPSDL_V051_SESSION_H
++
++#ifdef __KERNEL__
++#include <linux/types.h>
++typedef __u32 gpsdl_session_u32;
++#else
++#include <stdint.h>
++typedef uint32_t gpsdl_session_u32;
++#endif
++
++/* Opt-in 1010 only. Existing ioctl12 is TRIGGER_ASSERT, not a state query. */
++#define GPSDL_V051_IOC_SESSION_SNAPSHOT 31U
++#define GPSDL_V051_SESSION_ABI 1U
++
++/* Independently sampled live scalars, not an atomic FSM transition record.
++ * No pointers, keys, firmware metadata, calibration or writable input fields.
++ */
++struct gpsdl_v051_session_snapshot {
++	gpsdl_session_u32 abi_version;
++	gpsdl_session_u32 size;
++	gpsdl_session_u32 link_id;
++	gpsdl_session_u32 session_id;
++	gpsdl_session_u32 link_state;
++	gpsdl_session_u32 dsp_state;
++	gpsdl_session_u32 reserved[2];
++};
++
++#endif
 diff --git a/connectivity/gps/data_link/plat/v051/Kbuild b/connectivity/gps/data_link/plat/v051/Kbuild
 index 8e50c3b..820cd4c 100644
 --- a/connectivity/gps/data_link/plat/v051/Kbuild
