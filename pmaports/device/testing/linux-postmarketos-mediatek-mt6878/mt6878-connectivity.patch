@@ -1,0 +1,575 @@
+Subject: [PATCH] mt6878: consolidate Tetris connectivity support
+
+Describe Tetris Wi-Fi and Bluetooth transport and the MT6878 connectivity block.
+---
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+index 006ab3a..67b560a 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -396,6 +396,90 @@
+ };
+ 
+ &{/} {
++	consys: consys@18000000 {
++		compatible = "mediatek,mt6878-6631-consys";
++		#thermal-sensor-cells = <0>;
++		reg = <0 0x18000000 0 0x470>,
++		      <0 0x10001000 0 0xee4>,
++		      <0 0x10005000 0 0xa7c>,
++		      <0 0x11ec0000 0 0xa04>,
++		      <0 0x18001000 0 0x658>,
++		      <0 0x18003000 0 0x204>,
++		      <0 0x1800e000 0 0x118>,
++		      <0 0x18011000 0 0x138>,
++		      <0 0x18012000 0 0x98>,
++		      <0 0x18020000 0 0x4c>,
++		      <0 0x18023000 0 0xe28>,
++		      <0 0x1803b000 0 0x18>,
++		      <0 0x18040000 0 0x2c>,
++		      <0 0x18041000 0 0x140>,
++		      <0 0x18042000 0 0x324>,
++		      <0 0x18046000 0 0x324>,
++		      <0 0x1804b000 0 0x414>,
++		      <0 0x1804d000 0 0x41c>,
++		      <0 0x1804f000 0 0x148>,
++		      <0 0x18053800 0 0x1000>,
++		      <0 0x18060000 0 0xbf8>,
++		      <0 0x18070000 0 0x8004>,
++		      <0 0x1c001000 0 0xfd0>,
++		      <0 0x1c00a000 0 0x51c>,
++		      <0 0x1803c000 0 0x34>,
++		      <0 0x1803e000 0 0x34>;
++		emi-addr = <0>;
++		emi-size = <0x0c00000>;
++		ro-bt-emi-size = <0x2e0000>;
++		ro-gps-emi-size = <0x0a0000>;
++		ro-wifi-emi-size = <0x300000>;
++		ro-emi-size = <0x680000>;
++		rw-emi-size = <0x480000>;
++		emi-alignment = <0x100000>;
++		emi-max-addr = <0x90000000>;
++		hwid-node = <92>;
++		adie-sku = <0 1>;
++		memory-region = <&consys_emi>;
++		mediatek,main-pmic = <&main_pmic>;
++		mediatek,secondary-pmic = <&second_pmic>;
++		mt6363_vcn13-supply = <&mt6363_vcn13>;
++		mt6363_vrfio18-supply = <&mt6363_vrfio18>;
++		mt6369_vcn33_1-supply = <&mt6369_vcn33_1>;
++		mt6369_vcn33_2-supply = <&mt6369_vcn33_2>;
++		mt6369_vant18-supply = <&mt6369_vant18>;
++		vcn13-supply = <&mt6363_vcn13>;
++		vrfio18-supply = <&mt6363_vrfio18>;
++		vcn33-1-supply = <&mt6369_vcn33_1>;
++		vcn33-2-supply = <&mt6369_vcn33_2>;
++		status = "okay";
++	};
++
++	bt: bluetooth@18800000 {
++		compatible = "mediatek,bt";
++		reg = <0 0x18800000 0 0x1000>,
++		      <0 0x18000000 0 0x1000>,
++		      <0 0x18001000 0 0x1000>,
++		      <0 0x18051000 0 0x1000>,
++		      <0 0x18060000 0 0x1000>,
++		      <0 0x18812000 0 0x1000>,
++		      <0 0x10001000 0 0x1000>;
++		interrupts = <GIC_SPI 693 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 132 IRQ_TYPE_LEVEL_HIGH 0>;
++		status = "okay";
++	};
++
++	wifi: wifi@18400000 {
++		compatible = "mediatek,wifi";
++		memory-region = <&wifi_reserved>;
++		remap-idx = <1>;
++		reg = <0 0x18400000 0 0>,
++		      <0 0x18000000 0 0x700000>;
++		interrupts = <GIC_SPI 484 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 692 IRQ_TYPE_LEVEL_HIGH 0>;
++		emi-addr = <0>;
++		emi-size = <0x1400000>;
++		emi-alignment = <0x1000000>;
++		emi-max-addr = <0xc0000000>;
++		status = "okay";
++	};
++
+ };
+ 
+ &mmc1 {
+diff --git a/drivers/soc/mediatek/mtk-mt6878-consys.c b/drivers/soc/mediatek/mtk-mt6878-consys.c
+new file mode 100644
+index 0000000..72a4767
+--- /dev/null
++++ b/drivers/soc/mediatek/mtk-mt6878-consys.c
+@@ -0,0 +1,469 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal MediaTek MT6878 / MT6631 connectivity subsystem bring-up.
++ */
++
++#include <linux/bits.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/kstrtox.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++
++enum mt6878_consys_reg {
++	CONSYS_RGU_ON,
++	CONSYS_INFRACFG_AO,
++	CONSYS_CFG_ON,
++	CONSYS_WT_SLP,
++	CONSYS_BUS_CR_ON,
++	CONSYS_CFG,
++	CONSYS_HOST_CSR,
++	CONSYS_SPM,
++	CONSYS_REG_MAX,
++};
++
++struct mt6878_consys_regmap {
++	unsigned int dt_index;
++	const char *name;
++};
++
++static const struct mt6878_consys_regmap mt6878_consys_regs[] = {
++	[CONSYS_RGU_ON] = { 0, "rgu_on" },
++	[CONSYS_INFRACFG_AO] = { 1, "infracfg_ao" },
++	[CONSYS_CFG_ON] = { 4, "cfg_on" },
++	[CONSYS_WT_SLP] = { 5, "wt_slp" },
++	[CONSYS_BUS_CR_ON] = { 6, "bus_cr_on" },
++	[CONSYS_CFG] = { 7, "cfg" },
++	[CONSYS_HOST_CSR] = { 20, "host_csr" },
++	[CONSYS_SPM] = { 22, "spm" },
++};
++
++#define MT6878_CONSYS_POWERON_CONFIG_EN		0x000
++#define MT6878_CONSYS_CONN_PWR_CON		0xe04
++#define MT6878_CONSYS_INFRA_PROT_EN_CLR_0	0xc48
++#define MT6878_CONSYS_INFRA_PROT_RDY_STA_0	0xc4c
++#define MT6878_CONSYS_INFRA_PROT_EN_CLR_1	0xc58
++#define MT6878_CONSYS_INFRA_PROT_RDY_STA_1	0xc5c
++#define MT6878_CONSYS_MCU_PROT_EN_CLR_0		0xc98
++#define MT6878_CONSYS_MCU_PROT_RDY_STA_0		0xc9c
++#define MT6878_CONSYS_CONN_HW_VER		0x02050401
++
++struct mt6878_consys_supply {
++	const char *name;
++	int min_uv;
++	int max_uv;
++	struct regulator *regulator;
++};
++
++struct mt6878_consys {
++	struct device *dev;
++	void __iomem *regs[CONSYS_REG_MAX];
++	struct mt6878_consys_supply supplies[4];
++	struct mutex lock;
++	bool powered;
++};
++
++static int mt6878_consys_get_supplies(struct mt6878_consys *cs)
++{
++	static const struct mt6878_consys_supply init[] = {
++		{ "vcn13", 1300000, 1700000 },
++		{ "vrfio18", 1700000, 1700000 },
++		{ "vcn33-1", 3300000, 3300000 },
++		{ "vcn33-2", 3300000, 3300000 },
++	};
++	unsigned int i;
++	int ret;
++
++	memcpy(cs->supplies, init, sizeof(init));
++
++	for (i = 0; i < ARRAY_SIZE(cs->supplies); i++) {
++		cs->supplies[i].regulator =
++			devm_regulator_get_optional(cs->dev, cs->supplies[i].name);
++		if (IS_ERR(cs->supplies[i].regulator)) {
++			ret = PTR_ERR(cs->supplies[i].regulator);
++			if (ret == -ENODEV) {
++				dev_dbg(cs->dev, "optional supply %s missing\n",
++					cs->supplies[i].name);
++				cs->supplies[i].regulator = NULL;
++				continue;
++			}
++
++			return dev_err_probe(cs->dev, ret,
++					     "failed to get %s supply\n",
++					     cs->supplies[i].name);
++		}
++	}
++
++	return 0;
++}
++
++static int mt6878_consys_enable_supplies(struct mt6878_consys *cs)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(cs->supplies); i++) {
++		struct mt6878_consys_supply *supply = &cs->supplies[i];
++
++		if (!supply->regulator)
++			continue;
++
++		ret = regulator_set_voltage(supply->regulator, supply->min_uv,
++					    supply->max_uv);
++		if (ret)
++			goto err_disable;
++
++		ret = regulator_enable(supply->regulator);
++		if (ret)
++			goto err_disable;
++	}
++
++	return 0;
++
++err_disable:
++	while (i--) {
++		if (cs->supplies[i].regulator)
++			regulator_disable(cs->supplies[i].regulator);
++	}
++
++	return ret;
++}
++
++static void mt6878_consys_disable_supplies(struct mt6878_consys *cs)
++{
++	int i;
++
++	for (i = ARRAY_SIZE(cs->supplies) - 1; i >= 0; i--) {
++		if (cs->supplies[i].regulator)
++			regulator_disable(cs->supplies[i].regulator);
++	}
++}
++
++static u32 mt6878_consys_read(struct mt6878_consys *cs,
++			      enum mt6878_consys_reg reg, u32 offset)
++{
++	return readl(cs->regs[reg] + offset);
++}
++
++static void mt6878_consys_write(struct mt6878_consys *cs,
++				enum mt6878_consys_reg reg, u32 offset, u32 val)
++{
++	writel(val, cs->regs[reg] + offset);
++}
++
++static void mt6878_consys_set_bits(struct mt6878_consys *cs,
++				   enum mt6878_consys_reg reg,
++				   u32 offset, u32 mask)
++{
++	mt6878_consys_write(cs, reg, offset,
++			    mt6878_consys_read(cs, reg, offset) | mask);
++}
++
++static void mt6878_consys_clear_bits(struct mt6878_consys *cs,
++				     enum mt6878_consys_reg reg,
++				     u32 offset, u32 mask)
++{
++	mt6878_consys_write(cs, reg, offset,
++			    mt6878_consys_read(cs, reg, offset) & ~mask);
++}
++
++static void mt6878_consys_update_bits(struct mt6878_consys *cs,
++				      enum mt6878_consys_reg reg,
++				      u32 offset, u32 mask, u32 val)
++{
++	u32 tmp = mt6878_consys_read(cs, reg, offset);
++
++	tmp &= ~mask;
++	tmp |= val & mask;
++	mt6878_consys_write(cs, reg, offset, tmp);
++}
++
++static int mt6878_consys_poll_bit(struct mt6878_consys *cs,
++				  enum mt6878_consys_reg reg,
++				  u32 offset, u32 bit, bool set,
++				  unsigned int tries, unsigned int delay_us)
++{
++	u32 val;
++
++	while (tries--) {
++		val = mt6878_consys_read(cs, reg, offset);
++		if (!!(val & BIT(bit)) == set)
++			return 0;
++
++		usleep_range(delay_us, delay_us + 100);
++	}
++
++	val = mt6878_consys_read(cs, reg, offset);
++	dev_err(cs->dev, "%s[0x%03x] bit %u did not become %u, val=0x%08x\n",
++		mt6878_consys_regs[reg].name, offset, bit, set, val);
++	return -ETIMEDOUT;
++}
++
++static int mt6878_consys_hw_power_on(struct mt6878_consys *cs)
++{
++	u32 chip_id;
++	int ret;
++
++	mt6878_consys_update_bits(cs, CONSYS_SPM,
++				  MT6878_CONSYS_POWERON_CONFIG_EN,
++				  0xffff0001, 0x0b160001);
++
++	mt6878_consys_set_bits(cs, CONSYS_SPM,
++			       MT6878_CONSYS_CONN_PWR_CON, BIT(2));
++	ret = mt6878_consys_poll_bit(cs, CONSYS_SPM,
++				     MT6878_CONSYS_CONN_PWR_CON,
++				     30, true, 10, 500);
++	if (ret)
++		return ret;
++
++	mt6878_consys_set_bits(cs, CONSYS_SPM,
++			       MT6878_CONSYS_CONN_PWR_CON, BIT(3));
++	ret = mt6878_consys_poll_bit(cs, CONSYS_SPM,
++				     MT6878_CONSYS_CONN_PWR_CON,
++				     31, true, 10, 500);
++	if (ret)
++		return ret;
++
++	mt6878_consys_clear_bits(cs, CONSYS_SPM,
++				 MT6878_CONSYS_CONN_PWR_CON, BIT(4));
++	udelay(1);
++	mt6878_consys_clear_bits(cs, CONSYS_SPM,
++				 MT6878_CONSYS_CONN_PWR_CON, BIT(1));
++	mt6878_consys_set_bits(cs, CONSYS_SPM,
++			       MT6878_CONSYS_CONN_PWR_CON, BIT(0));
++	usleep_range(500, 1000);
++
++	mt6878_consys_set_bits(cs, CONSYS_INFRACFG_AO,
++			       MT6878_CONSYS_MCU_PROT_EN_CLR_0, BIT(0));
++	ret = mt6878_consys_poll_bit(cs, CONSYS_INFRACFG_AO,
++				     MT6878_CONSYS_MCU_PROT_RDY_STA_0,
++				     0, false, 100, 500);
++	if (ret)
++		return ret;
++
++	mt6878_consys_set_bits(cs, CONSYS_INFRACFG_AO,
++			       MT6878_CONSYS_INFRA_PROT_EN_CLR_1, BIT(12));
++	ret = mt6878_consys_poll_bit(cs, CONSYS_INFRACFG_AO,
++				     MT6878_CONSYS_INFRA_PROT_RDY_STA_1,
++				     12, false, 100, 500);
++	if (ret)
++		return ret;
++
++	mt6878_consys_set_bits(cs, CONSYS_INFRACFG_AO,
++			       MT6878_CONSYS_INFRA_PROT_EN_CLR_0, BIT(8));
++	mt6878_consys_set_bits(cs, CONSYS_INFRACFG_AO,
++			       MT6878_CONSYS_MCU_PROT_EN_CLR_0, BIT(1));
++	msleep(5);
++
++	chip_id = mt6878_consys_read(cs, CONSYS_CFG, 0x0);
++	if (chip_id != MT6878_CONSYS_CONN_HW_VER)
++		return dev_err_probe(cs->dev, -ENODEV,
++				     "unexpected CONN HW version 0x%08x\n",
++				     chip_id);
++
++	return 0;
++}
++
++static int mt6878_consys_power_on(struct mt6878_consys *cs)
++{
++	int ret;
++
++	if (cs->powered)
++		return 0;
++
++	ret = mt6878_consys_enable_supplies(cs);
++	if (ret)
++		return ret;
++
++	ret = pm_runtime_resume_and_get(cs->dev);
++	if (ret)
++		goto err_supplies;
++
++	ret = mt6878_consys_hw_power_on(cs);
++	if (ret)
++		goto err_runtime;
++
++	usleep_range(2000, 3000);
++
++	dev_info(cs->dev,
++		 "powered on: pwr=0x%08x rgu=0x%08x cfg=0x%08x chip=0x%08x wt_slp=0x%08x host=0x%08x\n",
++		 mt6878_consys_read(cs, CONSYS_SPM,
++				    MT6878_CONSYS_CONN_PWR_CON),
++		 mt6878_consys_read(cs, CONSYS_RGU_ON, 0x0),
++		 mt6878_consys_read(cs, CONSYS_CFG_ON, 0x0),
++		 mt6878_consys_read(cs, CONSYS_CFG, 0x0),
++		 mt6878_consys_read(cs, CONSYS_WT_SLP, 0x0),
++		 mt6878_consys_read(cs, CONSYS_HOST_CSR, 0x0));
++
++	cs->powered = true;
++	return 0;
++
++err_runtime:
++	pm_runtime_put_sync(cs->dev);
++
++err_supplies:
++	mt6878_consys_disable_supplies(cs);
++	return ret;
++}
++
++static void mt6878_consys_power_off(struct mt6878_consys *cs)
++{
++	if (!cs->powered)
++		return;
++
++	pm_runtime_put_sync(cs->dev);
++	mt6878_consys_disable_supplies(cs);
++	cs->powered = false;
++	dev_info(cs->dev, "powered off\n");
++}
++
++static ssize_t power_on_show(struct device *dev,
++			     struct device_attribute *attr, char *buf)
++{
++	struct mt6878_consys *cs = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", cs->powered);
++}
++
++static ssize_t power_on_store(struct device *dev,
++			      struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct mt6878_consys *cs = dev_get_drvdata(dev);
++	bool enable;
++	int ret;
++
++	ret = kstrtobool(buf, &enable);
++	if (ret)
++		return ret;
++
++	mutex_lock(&cs->lock);
++	if (enable)
++		ret = mt6878_consys_power_on(cs);
++	else
++		mt6878_consys_power_off(cs);
++	mutex_unlock(&cs->lock);
++
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(power_on);
++
++static ssize_t registers_show(struct device *dev,
++			      struct device_attribute *attr, char *buf)
++{
++	struct mt6878_consys *cs = dev_get_drvdata(dev);
++	ssize_t len = 0;
++
++	mutex_lock(&cs->lock);
++	len += sysfs_emit_at(buf, len, "powered: %u\n", cs->powered);
++	if (cs->powered) {
++		len += sysfs_emit_at(buf, len, "rgu_on[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_RGU_ON, 0x0));
++		len += sysfs_emit_at(buf, len, "rgu_on[0x010]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_RGU_ON, 0x10));
++		len += sysfs_emit_at(buf, len, "spm[0xe04]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_SPM,
++							MT6878_CONSYS_CONN_PWR_CON));
++		len += sysfs_emit_at(buf, len, "cfg[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_CFG, 0x0));
++		len += sysfs_emit_at(buf, len, "cfg_on[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_CFG_ON, 0x0));
++		len += sysfs_emit_at(buf, len, "cfg_on[0x018]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_CFG_ON, 0x18));
++		len += sysfs_emit_at(buf, len, "wt_slp[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_WT_SLP, 0x0));
++		len += sysfs_emit_at(buf, len, "bus_cr_on[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_BUS_CR_ON, 0x0));
++		len += sysfs_emit_at(buf, len, "host_csr[0x000]=0x%08x\n",
++				     mt6878_consys_read(cs, CONSYS_HOST_CSR, 0x0));
++	}
++	mutex_unlock(&cs->lock);
++
++	return len;
++}
++static DEVICE_ATTR_RO(registers);
++
++static struct attribute *mt6878_consys_attrs[] = {
++	&dev_attr_power_on.attr,
++	&dev_attr_registers.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(mt6878_consys);
++
++static int mt6878_consys_probe(struct platform_device *pdev)
++{
++	struct mt6878_consys *cs;
++	unsigned int i;
++	int ret;
++
++	cs = devm_kzalloc(&pdev->dev, sizeof(*cs), GFP_KERNEL);
++	if (!cs)
++		return -ENOMEM;
++
++	cs->dev = &pdev->dev;
++	mutex_init(&cs->lock);
++	platform_set_drvdata(pdev, cs);
++
++	for (i = 0; i < ARRAY_SIZE(mt6878_consys_regs); i++) {
++		cs->regs[i] = devm_platform_ioremap_resource(pdev,
++					mt6878_consys_regs[i].dt_index);
++		if (IS_ERR(cs->regs[i]))
++			return dev_err_probe(&pdev->dev, PTR_ERR(cs->regs[i]),
++					     "failed to map %s\n",
++					     mt6878_consys_regs[i].name);
++	}
++
++	ret = mt6878_consys_get_supplies(cs);
++	if (ret)
++		return ret;
++
++	pm_runtime_enable(&pdev->dev);
++	ret = device_add_groups(&pdev->dev, mt6878_consys_groups);
++	if (ret)
++		goto err_pm;
++
++	dev_info(&pdev->dev, "registered MT6878/MT6631 connsys bring-up device\n");
++	return 0;
++
++err_pm:
++	pm_runtime_disable(&pdev->dev);
++	return ret;
++}
++
++static void mt6878_consys_remove(struct platform_device *pdev)
++{
++	struct mt6878_consys *cs = platform_get_drvdata(pdev);
++
++	device_remove_groups(&pdev->dev, mt6878_consys_groups);
++	mutex_lock(&cs->lock);
++	mt6878_consys_power_off(cs);
++	mutex_unlock(&cs->lock);
++	pm_runtime_disable(&pdev->dev);
++}
++
++static const struct of_device_id mt6878_consys_of_match[] = {
++	{ .compatible = "mediatek,mt6878-6631-consys" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6878_consys_of_match);
++
++static struct platform_driver mt6878_consys_driver = {
++	.probe = mt6878_consys_probe,
++	.remove = mt6878_consys_remove,
++	.driver = {
++		.name = "mtk-mt6878-consys",
++		.of_match_table = mt6878_consys_of_match,
++	},
++};
++module_platform_driver(mt6878_consys_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6878 connectivity subsystem bring-up driver");
++MODULE_LICENSE("GPL");

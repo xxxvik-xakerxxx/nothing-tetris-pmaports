@@ -54,13 +54,6 @@ DTBS = tuple("mediatek/" + name + ".dtb" for name in (
 ))
 HIF_DT_SOURCE = "patches/modem/drafts/runtime-hif-dt/mt6878-nothing-tetris-ccci-hif-resources.dts"
 HIF_DTB = "mediatek/mt6878-nothing-tetris-ccci-hif-resources.dtb"
-STRICT_PATCHES = frozenset((
-    "0116-media-platform-mediatek-mt6878-seninf-phy-backend.patch",
-    "0117-soc-mediatek-mt6878-ccci-first-start-backend.patch",
-    "0118-pmdomain-mediatek-mt6878-gpueb-power-backend.patch",
-    "0120-misc-tetris-gpueb-authenticated-ram-analysis.patch",
-    "0121-media-i2c-imx882-acquire-mclk-source.patch",
-))
 RESEARCH_DIR = "drivers/soc/mediatek/tetris-owner-smoke"
 RESEARCH_SOURCES = {
     "patches/gpu/sram-owner/mt6878-gpueb-sram.c": f"{RESEARCH_DIR}/mt6878-gpueb-sram.c",
@@ -1076,9 +1069,7 @@ def main():
         run(["python3", "patches/camera-camisp/power/test_supplier.py"])
         manifest["camisp_shared_supplier"]["source_tests"] = "passed"
     for patch in manifest["patches"]:
-        # Match abuild default_prepare for legacy patches, not a different build.
-        flags = ["--fuzz=0"] if patch in STRICT_PATCHES else []
-        run(["patch", "--batch", *flags, "-p1", "-d", kernel, "-i", package / patch])
+        run(["patch", "--batch", "--fuzz=0", "-p1", "-d", kernel, "-i", package / patch])
     if args.gnss_tx_module:
         try:
             manifest["gnss_nonblocking_tx_module"] = compile_gnss_tx_module(kernel, args.work, report)

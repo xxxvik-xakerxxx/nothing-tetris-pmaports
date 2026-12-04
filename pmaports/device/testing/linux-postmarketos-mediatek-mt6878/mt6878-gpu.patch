@@ -1,0 +1,1638 @@
+Subject: [PATCH] mt6878: consolidate Tetris gpu support
+
+Add GPU clocks, power sequencing, regulator prerequisites and disabled diagnostic descriptions.
+---
+
+diff --git a/Documentation/devicetree/bindings/regulator/mediatek,mt6363-tetris-regulator.yaml b/Documentation/devicetree/bindings/regulator/mediatek,mt6363-tetris-regulator.yaml
+new file mode 100644
+index 0000000..fcc5b2a
+--- /dev/null
++++ b/Documentation/devicetree/bindings/regulator/mediatek,mt6363-tetris-regulator.yaml
+@@ -0,0 +1,52 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/regulator/mediatek,mt6363-tetris-regulator.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6363 regulators
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description: |
++  Regulator provider for the MT6363 SPMI PMIC. Only rails described as
++  child nodes are registered.
++
++properties:
++  compatible:
++    const: mediatek,mt6363-tetris-regulator
++
++  vcn13:
++    type: object
++    $ref: regulator.yaml#
++    unevaluatedProperties: false
++
++  vrfio18:
++    type: object
++    $ref: regulator.yaml#
++    unevaluatedProperties: false
++
++  vsram-cpum:
++    type: object
++    $ref: regulator.yaml#
++    unevaluatedProperties: false
++
++required:
++  - compatible
++
++additionalProperties: false
++
++examples:
++  - |
++    regulators {
++        compatible = "mediatek,mt6363-tetris-regulator";
++
++        vsram-cpum {
++            regulator-name = "mt6363-vsram-cpum";
++            regulator-min-microvolt = <400000>;
++            regulator-max-microvolt = <1193750>;
++        };
++    };
++
++...
+diff --git a/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml b/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
+index 1c63265..3b17558 100644
+--- a/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
++++ b/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
+@@ -34,6 +34,23 @@ properties:
+   pvdd4-supply:
+     description: Supply for regulator vbuck4
+ 
++  mediatek,observe-vgpu-only:
++    type: boolean
++    description:
++      Read-only VBUCK2 state snapshot for MT6319 at SPMI USID 6. Skip all
++      regulator registration, constraint application and shutdown writes.
++      No supply is provided to consumers. This is not a hardware identity
++      or firmware ownership assertion. Remove only after ownership validation.
++
++  mediatek,buck1-mode-mask:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    enum: [1, 3, 5, 7, 9, 11, 13, 15]
++    description:
++      Phase bits controlled together when selecting VBUCK1 forced PWM mode.
++      Bit zero must be set. Describe the board's existing phase configuration;
++      this property does not configure phase coupling. If absent, retain the
++      historical SPMI USID mapping (6 selects 11, 3 and 7 select 3, others 1).
++
+   regulators:
+     type: object
+     description: List of regulators and its properties
+diff --git a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml
+new file mode 100644
+index 0000000..cddbea7
+--- /dev/null
++++ b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml
+@@ -0,0 +1,37 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6878 GPU MFG RPC
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description: |
++  The MFG RPC block controls the nested power domains used by the MT6878 GPU.
++  Its power-domain provider is kept disabled until regulator, clock and
++  firmware ownership have been validated on hardware.
++
++properties:
++  compatible:
++    items:
++      - const: mediatek,mt6878-mfg-rpc
++      - const: syscon
++      - const: simple-mfd
++
++  reg:
++    maxItems: 1
++
++  power-controller:
++    $ref: /schemas/power/mediatek,power-controller.yaml#
++
++required:
++  - compatible
++  - reg
++  - power-controller
++
++additionalProperties: false
++
++...
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris-vgpu-observe.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris-vgpu-observe.dts
+new file mode 100644
+index 0000000..9baeaef
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris-vgpu-observe.dts
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: (GPL-2.0 OR MIT)
++/* Diagnostic only: boot with the matching CI kernel, not a stock kernel. */
++#include "mt6878-nothing-tetris-native.dts"
++
++/ {
++	model = "Nothing CMF Phone 1 (VGPU read-only diagnostic)";
++};
++
++&{/chosen} {
++	tetris,vgpu-observe-diagnostic;
++};
++
++&mt6319_gpu {
++	/* Required even if a diagnostic include accidentally loses the flag. */
++	mediatek,observe-vgpu-only;
++	status = "okay";
++};
++
++/* VBUCK2 and VSRAM_CPUM children remain disabled through the native include. */
++
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-tetris-gpu-supplies.dtsi b/arch/arm64/boot/dts/mediatek/mt6878-tetris-gpu-supplies.dtsi
+new file mode 100644
+index 0000000..921598e
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt6878-tetris-gpu-supplies.dtsi
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: (GPL-2.0 OR MIT)
++#include <dt-bindings/spmi/spmi.h>
++
++/* Inventory only: GPUEB/secure-world rail ownership is not established. */
++&spmi {
++	mt6319_gpu: pmic@6 {
++		compatible = "mediatek,mt6319-regulator",
++			     "mediatek,mt6315-regulator";
++		reg = <0x6 SPMI_USID>;
++		mediatek,buck1-mode-mask = <0x1>;
++		mediatek,observe-vgpu-only;
++		status = "disabled";
++
++		regulators {
++			mt6319_vgpu: vbuck2 {
++				regulator-name = "mt6319-vgpu";
++				regulator-min-microvolt = <300000>;
++				regulator-max-microvolt = <1193750>;
++				regulator-enable-ramp-delay = <256>;
++				status = "disabled";
++			};
++		};
++	};
++};
++
++&main_pmic {
++	regulators {
++		mt6363_vsram_cpum: vsram-cpum {
++			regulator-name = "mt6363-vsram-cpum";
++			regulator-min-microvolt = <400000>;
++			regulator-max-microvolt = <1193750>;
++			regulator-enable-ramp-delay = <180>;
++			status = "disabled";
++		};
++	};
++};
++
++/* No supply phandle is attached until both providers have a live contract. */
+diff --git a/drivers/clk/mediatek/clk-mt6878-mfg.c b/drivers/clk/mediatek/clk-mt6878-mfg.c
+new file mode 100644
+index 0000000..fa910c1
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt6878-mfg.c
+@@ -0,0 +1,137 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2026
++ */
++
++#include <dt-bindings/clock/mediatek,mt6878-clock.h>
++
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++
++#include "clk-mtk.h"
++#include "clk-pll.h"
++
++#define MFGPLL_CON0	0x008
++#define MFGPLL_CON1	0x00c
++
++#define MT6878_PLL_FMAX		(3800UL * MHZ)
++#define MT6878_PLL_FMIN		(1500UL * MHZ)
++#define MT6878_INTEGER_BITS	8
++
++#define PLL(_id, _name) {					\
++	.id = _id,						\
++	.name = _name,						\
++	.reg = MFGPLL_CON0,					\
++	.en_reg = MFGPLL_CON0,					\
++	.pll_en_bit = 0,					\
++	.rst_bar_mask = BIT(0),					\
++	.fmax = MT6878_PLL_FMAX,				\
++	.fmin = MT6878_PLL_FMIN,				\
++	.pd_reg = MFGPLL_CON1,					\
++	.pd_shift = 24,						\
++	.pcw_reg = MFGPLL_CON1,					\
++	.pcw_shift = 0,						\
++	.pcwbits = 22,						\
++	.pcwibits = MT6878_INTEGER_BITS,				\
++}
++
++struct mt6878_mfg_pll_desc {
++	const struct mtk_pll_data *plls;
++	unsigned int num_plls;
++	unsigned int num_clks;
++};
++
++static const struct mtk_pll_data mfg_plls[] = {
++	PLL(CLK_MFG_AO_MFGPLL, "mfg-ao-mfgpll"),
++};
++
++static const struct mt6878_mfg_pll_desc mfg_desc = {
++	.plls = mfg_plls,
++	.num_plls = ARRAY_SIZE(mfg_plls),
++	.num_clks = CLK_MFG_AO_NR_CLK,
++};
++
++static const struct mtk_pll_data mfgsc_plls[] = {
++	PLL(CLK_MFGSC_AO_MFGSCPLL, "mfgsc-ao-mfgscpll"),
++};
++
++static const struct mt6878_mfg_pll_desc mfgsc_desc = {
++	.plls = mfgsc_plls,
++	.num_plls = ARRAY_SIZE(mfgsc_plls),
++	.num_clks = CLK_MFGSC_AO_NR_CLK,
++};
++
++static int clk_mt6878_mfg_probe(struct platform_device *pdev)
++{
++	const struct mt6878_mfg_pll_desc *desc;
++	struct clk_hw_onecell_data *clk_data;
++	struct device_node *node = pdev->dev.of_node;
++	int ret;
++
++	desc = device_get_match_data(&pdev->dev);
++	if (!desc)
++		return -EINVAL;
++
++	clk_data = mtk_alloc_clk_data(desc->num_clks);
++	if (!clk_data)
++		return -ENOMEM;
++
++	ret = mtk_clk_register_plls(node, desc->plls, desc->num_plls,
++				    clk_data);
++	if (ret)
++		goto free_clk_data;
++
++	ret = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	if (ret)
++		goto unregister_plls;
++
++	platform_set_drvdata(pdev, clk_data);
++
++	return 0;
++
++unregister_plls:
++	mtk_clk_unregister_plls(desc->plls, desc->num_plls, clk_data);
++free_clk_data:
++	mtk_free_clk_data(clk_data);
++
++	return ret;
++}
++
++static void clk_mt6878_mfg_remove(struct platform_device *pdev)
++{
++	const struct mt6878_mfg_pll_desc *desc;
++	struct clk_hw_onecell_data *clk_data = platform_get_drvdata(pdev);
++
++	desc = device_get_match_data(&pdev->dev);
++
++	of_clk_del_provider(pdev->dev.of_node);
++	mtk_clk_unregister_plls(desc->plls, desc->num_plls, clk_data);
++	mtk_free_clk_data(clk_data);
++}
++
++static const struct of_device_id of_match_clk_mt6878_mfg[] = {
++	{
++		.compatible = "mediatek,mt6878-mfgpll-pll-ctrl",
++		.data = &mfg_desc,
++	}, {
++		.compatible = "mediatek,mt6878-mfgscpll-pll-ctrl",
++		.data = &mfgsc_desc,
++	}, {
++		/* sentinel */
++	}
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt6878_mfg);
++
++static struct platform_driver clk_mt6878_mfg_driver = {
++	.probe = clk_mt6878_mfg_probe,
++	.remove = clk_mt6878_mfg_remove,
++	.driver = {
++		.name = "clk-mt6878-mfg",
++		.of_match_table = of_match_clk_mt6878_mfg,
++	},
++};
++module_platform_driver(clk_mt6878_mfg_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6878 MFG PLL clock driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 390256e..7267ab2 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -651,4 +651,14 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
+ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
++config TETRIS_GPUEB_FLAT_ANALYSIS
++	tristate "Tetris authenticated GPUEB RAM analysis"
++	depends on ARM64 && OF && OF_RESERVED_MEM
++	select CRYPTO_SHA256
++	help
++	  Read-only root diagnostic for authenticated ordinary reserved DRAM
++	  supplied by the opt-in U-Boot flat-retention path. Checks the complete
++	  snapshot digest; no MMIO, upload, reset or GPU power operations.
++	  The module remains pinned after probe until reboot.
++
+ endmenu
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index fed47c7..01e9277 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -74,3 +74,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
++obj-$(CONFIG_TETRIS_GPUEB_FLAT_ANALYSIS) += gpueb-flat-analysis.o
+diff --git a/drivers/misc/gpueb-flat-analysis.c b/drivers/misc/gpueb-flat-analysis.c
+new file mode 100644
+index 0000000..7ea7090
+--- /dev/null
++++ b/drivers/misc/gpueb-flat-analysis.c
+@@ -0,0 +1,452 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Diagnostic-only consumer of authenticated, reserved ordinary DRAM. */
++#include <crypto/hash.h>
++#include <linux/capability.h>
++#include <linux/fs.h>
++#include <linux/io.h>
++#include <linux/ioport.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <asm/page.h>
++
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef TETRIS_GPUEB_FLAT_METADATA_H
++#define TETRIS_GPUEB_FLAT_METADATA_H
++
++#include <linux/errno.h>
++#include <linux/of.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/string.h>
++
++#define TETRIS_FLAT_VERSION 1U
++#define TETRIS_FLAT_BYTES 156064U
++#define TETRIS_FLAT_ARENA_BYTES 0x100000U
++#define TETRIS_FLAT_ARENA_ALIGN 0x10000U
++#define TETRIS_FLAT_GPR_OFFSET 0x3fd1cU
++
++struct tetris_gpueb_flat_metadata {
++	u32 handoff_version;
++	u32 payload_offset;
++	u32 authenticated_bytes;
++	u32 sram_offset;
++	u32 profile_id;
++	u8 plaintext_sha256[32];
++	u8 primary_header_sha256[32];
++	u8 ciphertext_sha256[32];
++	u8 leaf_certificate_sha256[32];
++	u8 container_sha256[32];
++};
++
++/* Same profile IDs as the actual U-Boot v1 producer: phone-a=1, B4.1=2.
++ * These are signed firmware identities, not handset/calibration identities.
++ */
++static inline int tetris_gpueb_flat_profile_check(
++		const struct tetris_gpueb_flat_metadata *metadata)
++{
++	static const u8 profiles[2][32] = {
++		{ 0x96, 0x28, 0xa4, 0x46, 0xc2, 0x45, 0x36, 0x64,
++		  0xee, 0xbb, 0x7c, 0xe0, 0xf5, 0xb6, 0xd9, 0xdb,
++		  0x51, 0xd6, 0x77, 0xd6, 0xc1, 0xdb, 0x3c, 0x4a,
++		  0xc1, 0x44, 0x9f, 0x4c, 0xfa, 0xad, 0x86, 0xd7 },
++		{ 0x4c, 0xd3, 0xac, 0x60, 0x60, 0x5b, 0x30, 0xf9,
++		  0x29, 0x88, 0xa7, 0x60, 0x6e, 0x95, 0xb7, 0xe4,
++		  0xf8, 0x2d, 0x70, 0x51, 0x3b, 0xbd, 0x12, 0x92,
++		  0x3a, 0x0e, 0x56, 0x2e, 0x9f, 0xc3, 0x17, 0x02 },
++	};
++
++	if (!metadata || metadata->profile_id < 1 || metadata->profile_id > 2)
++		return -ENOEXEC;
++	if (memcmp(metadata->plaintext_sha256,
++		   profiles[metadata->profile_id - 1], 32))
++		return -ENOEXEC;
++	return 0;
++}
++
++static inline int tetris_gpueb_flat_metadata_validate(
++		const struct tetris_gpueb_flat_metadata *metadata,
++		const struct reserved_mem *memory)
++{
++	if (!metadata || !memory || metadata->handoff_version != TETRIS_FLAT_VERSION ||
++	    memory->size != TETRIS_FLAT_ARENA_BYTES ||
++	    memory->base < 0x40000000ULL ||
++	    memory->base > 0x80000000ULL - TETRIS_FLAT_ARENA_BYTES ||
++	    (memory->base & (TETRIS_FLAT_ARENA_ALIGN - 1)) ||
++	    metadata->payload_offset || metadata->sram_offset ||
++	    metadata->authenticated_bytes != TETRIS_FLAT_BYTES ||
++	    metadata->payload_offset > memory->size ||
++	    metadata->authenticated_bytes > memory->size - metadata->payload_offset ||
++	    metadata->sram_offset > TETRIS_FLAT_GPR_OFFSET ||
++	    metadata->authenticated_bytes > TETRIS_FLAT_GPR_OFFSET - metadata->sram_offset)
++		return -EINVAL;
++	/* Provenance must be present and copied, but is not a second signature
++	 * verification. Container identity includes unauthenticated framing/xfile.
++	 * Trust remains the reviewed bootloader producer and its signed postdigest.
++	 */
++	if (!memchr_inv(metadata->primary_header_sha256, 0, 32) ||
++	    !memchr_inv(metadata->ciphertext_sha256, 0, 32) ||
++	    !memchr_inv(metadata->leaf_certificate_sha256, 0, 32) ||
++	    !memchr_inv(metadata->container_sha256, 0, 32))
++		return -EINVAL;
++	return tetris_gpueb_flat_profile_check(metadata);
++}
++
++static inline int tetris_gpueb_flat_read_u32(const struct device_node *node,
++		const char *name, u32 *value)
++{
++	if (of_property_count_u32_elems(node, name) != 1)
++		return -EINVAL;
++	return of_property_read_u32(node, name, value);
++}
++
++static inline int tetris_gpueb_flat_read_digest(const struct device_node *node,
++		const char *name, u8 value[32])
++{
++	const void *property;
++	int length;
++
++	property = of_get_property(node, name, &length);
++	if (!property || length != 32)
++		return -EINVAL;
++	memcpy(value, property, 32);
++	return 0;
++}
++
++/* Metadata only; the existing consumer must validate plain NOMAP ordinary RAM,
++ * claim the whole arena, recheck resources/PFNs and hash its private snapshot.
++ * No borrowed DT property pointer survives. Failure leaves *result unchanged.
++ */
++static inline int tetris_gpueb_flat_metadata_read(const struct device_node *node,
++		const struct reserved_mem *memory,
++		struct tetris_gpueb_flat_metadata *result)
++{
++	struct tetris_gpueb_flat_metadata metadata = { 0 };
++	int ret;
++
++	if (!node || !result || !of_device_is_available(node) ||
++	    of_property_count_strings(node, "compatible") != 1 ||
++	    !of_device_is_compatible(node, "nothing,tetris-gpueb-flat-analysis-v1"))
++		return -EINVAL;
++#define READ_U32(property, field) do { \
++	ret = tetris_gpueb_flat_read_u32(node, property, &metadata.field); \
++	if (ret) return ret; \
++} while (0)
++#define READ_DIGEST(property, field) do { \
++	ret = tetris_gpueb_flat_read_digest(node, property, metadata.field); \
++	if (ret) return ret; \
++} while (0)
++	READ_U32("nothing,handoff-version", handoff_version);
++	READ_U32("nothing,payload-offset", payload_offset);
++	READ_U32("nothing,authenticated-bytes", authenticated_bytes);
++	READ_U32("nothing,sram-offset", sram_offset);
++	READ_U32("nothing,profile-id", profile_id);
++	READ_DIGEST("nothing,plaintext-sha256", plaintext_sha256);
++	READ_DIGEST("nothing,primary-header-sha256", primary_header_sha256);
++	READ_DIGEST("nothing,ciphertext-sha256", ciphertext_sha256);
++	READ_DIGEST("nothing,leaf-certificate-sha256", leaf_certificate_sha256);
++	READ_DIGEST("nothing,container-sha256", container_sha256);
++#undef READ_U32
++#undef READ_DIGEST
++	ret = tetris_gpueb_flat_metadata_validate(&metadata, memory);
++	if (ret)
++		return ret;
++	*result = metadata;
++	return 0;
++}
++
++/* digest must be the actual SHA256 of the owned private snapshot. Admission
++ * covers signed bytes only; it grants no upload/reset/IRQ/start authority.
++ */
++static inline int tetris_gpueb_flat_snapshot_check(
++		const struct tetris_gpueb_flat_metadata *metadata,
++		const u8 digest[32], size_t bytes)
++{
++	int ret;
++
++	if (!metadata || !digest || bytes != TETRIS_FLAT_BYTES ||
++	    bytes != metadata->authenticated_bytes)
++		return -EINVAL;
++	ret = tetris_gpueb_flat_profile_check(metadata);
++	if (ret)
++		return ret;
++	return memcmp(digest, metadata->plaintext_sha256, 32) ? -EBADMSG : 0;
++}
++
++#endif
++
++struct flat_analysis {
++	struct miscdevice misc;
++	struct resource *reservation;
++	u8 *snapshot;
++	u32 size;
++	struct tetris_gpueb_flat_metadata metadata;
++};
++
++struct flat_ram_check {
++	resource_size_t cursor, end;
++};
++
++static int flat_reserved_resource(struct resource *resource, void *data)
++{
++	struct flat_ram_check *check = data;
++
++	/* Linux d84b264: ARM64 setup.c creates top-level IORESOURCE_MEM for
++	 * NOMAP DRAM. resource.c clips spans, preserving flags/desc/parent but
++	 * NOT name or child. Require gap-free coverage, then claim below.
++	 */
++	if (resource->flags != IORESOURCE_MEM ||
++	    resource->desc != IORES_DESC_NONE ||
++	    resource->parent != &iomem_resource ||
++	    resource->start != check->cursor || resource->end < resource->start ||
++	    resource->end >= check->end)
++		return -ENXIO;
++	check->cursor = resource->end + 1;
++	return 0;
++}
++
++static int flat_plain_reservation(struct device_node *node,
++				  struct reserved_mem *memory)
++{
++	struct device_node *parent;
++	struct resource resource;
++	int length, ret = -EINVAL;
++
++	/* Failed compatible init can clear NOMAP without removing the catalog.
++	 * Match the producer's static plain node, with no init/release owner.
++	 */
++	if (!memory || memory->ops || !of_device_is_available(node) ||
++	    !of_find_property(node, "no-map", &length) || length ||
++	    of_find_property(node, "compatible", NULL) ||
++	    of_find_property(node, "reusable", NULL) ||
++	    of_n_addr_cells(node) != 2 || of_n_size_cells(node) != 2 ||
++	    !of_find_property(node, "reg", &length) || length != 16)
++		return -EINVAL;
++	parent = of_find_node_by_path("/reserved-memory");
++	if (!parent)
++		return -EINVAL;
++	if (node->parent == parent && of_device_is_available(parent) &&
++	    of_n_addr_cells(parent) == 2 && of_n_size_cells(parent) == 2 &&
++	    of_find_property(parent, "ranges", &length) && !length &&
++	    !of_address_to_resource(node, 0, &resource) &&
++	    resource.flags == IORESOURCE_MEM && resource.start == memory->base &&
++	    resource_size(&resource) == memory->size)
++		ret = 0;
++	of_node_put(parent);
++	return ret;
++}
++
++static int flat_normal_reserved_ram(struct reserved_mem *memory)
++{
++	struct device_node *node;
++	struct resource resource;
++	struct flat_ram_check check = {
++		.cursor = memory->base,
++		.end = memory->base + memory->size,
++	};
++	phys_addr_t address;
++	bool in_ram = false;
++	int i, ret;
++
++	if ((memory->base | memory->size) & (PAGE_SIZE - 1))
++		return -EINVAL;
++	for_each_node_by_type(node, "memory") {
++		for (i = 0; !of_address_to_resource(node, i, &resource); i++)
++			if (of_device_is_available(node) &&
++			    resource.flags == IORESOURCE_MEM &&
++			    resource.start <= memory->base && resource.end >= check.end - 1)
++				in_ram = true;
++	}
++	if (!in_ram || region_intersects(memory->base, memory->size,
++		IORESOURCE_SYSTEM_RAM, IORES_DESC_NONE) != REGION_DISJOINT)
++		return -ENXIO;
++	ret = walk_iomem_res_desc(IORES_DESC_NONE, IORESOURCE_MEM,
++		memory->base, check.end - 1, &check, flat_reserved_resource);
++	if (ret || check.cursor != check.end)
++		return ret ? ret : -ENXIO;
++	/* ARM64 exports this API and keeps memblock after init. Resource coverage
++	 * rejects holes; every PFN check also catches later NOMAP clearing.
++	 * Neither check grants secure-world access or locks arbitrary mutations.
++	 */
++	for (address = memory->base; address < check.end; address += PAGE_SIZE) {
++		unsigned long pfn = (unsigned long)(address >> PAGE_SHIFT);
++
++		if ((phys_addr_t)pfn != address >> PAGE_SHIFT || pfn_is_map_memory(pfn))
++			return -ENXIO;
++	}
++	return 0;
++}
++
++static int flat_claim_reserved_ram(struct flat_analysis *analysis,
++				   struct reserved_mem *memory)
++{
++	struct resource *claim, *parent;
++	int ret;
++
++	ret = flat_normal_reserved_ram(memory);
++	if (ret)
++		return ret;
++	claim = request_mem_region_exclusive(memory->base, memory->size,
++					     "gpueb-flat-analysis");
++	if (!claim)
++		return -EBUSY;
++	analysis->reservation = claim;
++	parent = claim->parent;
++	/* __request_region descends through nonbusy containers. Reject adoption
++	 * under a pre-existing child; overlapping children instead fail the claim.
++	 * A single exact claim must fit one top-level NOMAP resource. Even valid
++	 * adjacent spans are rejected if the whole reservation cannot be claimed.
++	 */
++	if (claim->start != memory->base ||
++	    resource_size(claim) != memory->size || claim->child ||
++	    claim->flags != (IORESOURCE_MEM | IORESOURCE_BUSY | IORESOURCE_EXCLUSIVE) ||
++	    claim->desc != IORES_DESC_NONE || !parent ||
++	    parent->parent != &iomem_resource || parent->flags != IORESOURCE_MEM ||
++	    parent->desc != IORES_DESC_NONE || !parent->name ||
++	    strcmp(parent->name, "reserved") ||
++	    parent->start > claim->start || parent->end < claim->end)
++		return -ENXIO;
++	/* Recheck retained PFNs/resources with ownership held before mapping. */
++	return flat_normal_reserved_ram(memory);
++}
++
++static ssize_t flat_read(struct file *file, char __user *out, size_t count,
++			loff_t *position)
++{
++	struct flat_analysis *analysis = container_of(file->private_data,
++					struct flat_analysis, misc);
++
++	if (!capable(CAP_SYS_RAWIO))
++		return -EPERM;
++	return simple_read_from_buffer(out, count, position,
++				       analysis->snapshot, analysis->size);
++}
++
++static const struct file_operations flat_fops = {
++	.owner = THIS_MODULE,
++	.open = nonseekable_open,
++	.read = flat_read,
++};
++
++static int flat_probe(struct platform_device *pdev)
++{
++	struct device_node *node;
++	struct reserved_mem *memory;
++	struct flat_analysis *analysis;
++	struct crypto_shash *hash;
++	struct shash_desc *desc;
++	struct tetris_gpueb_flat_metadata metadata;
++	u8 digest[32];
++	void *mapping;
++	u32 size;
++	int ret;
++
++	if (of_property_count_u32_elems(pdev->dev.of_node, "memory-region") != 1)
++		return -EINVAL;
++	node = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
++	if (!node)
++		return -EINVAL;
++	memory = of_reserved_mem_lookup(node);
++	ret = flat_plain_reservation(node, memory);
++	of_node_put(node);
++	if (ret || !memory)
++		return -EINVAL;
++	ret = tetris_gpueb_flat_metadata_read(pdev->dev.of_node, memory, &metadata);
++	if (ret)
++		return ret;
++	size = metadata.authenticated_bytes;
++	analysis = kzalloc(sizeof(*analysis), GFP_KERNEL);
++	if (!analysis)
++		return -ENOMEM;
++	ret = flat_claim_reserved_ram(analysis, memory);
++	if (ret)
++		goto release;
++	analysis->snapshot = kvmalloc(size, GFP_KERNEL);
++	if (!analysis->snapshot) {
++		ret = -ENOMEM;
++		goto release;
++	}
++	mapping = memremap(memory->base, size, MEMREMAP_WB);
++	if (!mapping) {
++		ret = -ENOMEM;
++		goto erase;
++	}
++	memcpy(analysis->snapshot, (u8 *)mapping + metadata.payload_offset, size);
++	memunmap(mapping);
++	hash = crypto_alloc_shash("sha256", 0, 0);
++	if (IS_ERR(hash)) {
++		ret = PTR_ERR(hash);
++		goto erase;
++	}
++	desc = kmalloc(sizeof(*desc) + crypto_shash_descsize(hash), GFP_KERNEL);
++	if (!desc) {
++		crypto_free_shash(hash);
++		ret = -ENOMEM;
++		goto erase;
++	}
++	desc->tfm = hash;
++	ret = crypto_shash_digest(desc, analysis->snapshot, size, digest);
++	kfree_sensitive(desc);
++	crypto_free_shash(hash);
++	if (!ret)
++		ret = tetris_gpueb_flat_snapshot_check(&metadata, digest, size);
++	memzero_explicit(digest, sizeof(digest));
++	if (ret)
++		goto erase;
++	analysis->metadata = metadata;
++	analysis->size = size;
++	analysis->misc.minor = MISC_DYNAMIC_MINOR;
++	analysis->misc.name = "gpueb-flat-analysis";
++	analysis->misc.mode = 0600;
++	analysis->misc.fops = &flat_fops;
++	analysis->misc.parent = &pdev->dev;
++	ret = misc_register(&analysis->misc);
++	if (ret)
++		goto erase;
++	platform_set_drvdata(pdev, analysis);
++	return 0;
++erase:
++	kvfree_sensitive(analysis->snapshot, size);
++release:
++	if (analysis->reservation)
++		release_mem_region(analysis->reservation->start,
++				   resource_size(analysis->reservation));
++	kfree(analysis);
++	return ret;
++}
++
++/* No remove/unbind: retain the full exclusive RAM claim and verified snapshot.
++ * Pin on successful probe; diagnostic module lifetime is the entire boot.
++ */
++static int flat_bound_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	if (!try_module_get(THIS_MODULE))
++		return -ENODEV;
++	ret = flat_probe(pdev);
++	if (ret)
++		module_put(THIS_MODULE);
++	return ret;
++}
++
++static const struct of_device_id flat_match[] = {
++	{ .compatible = "nothing,tetris-gpueb-flat-analysis-v1" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, flat_match);
++static struct platform_driver flat_driver = {
++	.probe = flat_bound_probe,
++	.driver = {
++		.name = "gpueb-flat-analysis",
++		.of_match_table = flat_match,
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(flat_driver);
++MODULE_LICENSE("GPL");
+diff --git a/drivers/pmdomain/mediatek/Kconfig b/drivers/pmdomain/mediatek/Kconfig
+index 8923e65..eba7455 100644
+--- a/drivers/pmdomain/mediatek/Kconfig
++++ b/drivers/pmdomain/mediatek/Kconfig
+@@ -3,6 +3,18 @@
+ menu "MediaTek PM Domains"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+ 
++config MTK_MT6878_GPUEB_POWER
++	tristate "MT6878 GPUEB power transaction backend"
++	depends on PM
++	depends on ARM64 || COMPILE_TEST
++	depends on !CPU_BIG_ENDIAN
++	select PM_GENERIC_DOMAINS
++	help
++	  Build the whole-GPU domain adapter for an audited GPUEB transport owner.
++	  Does not register a provider or access hardware by itself. The owner
++	  must establish exclusive firmware/session and power dependencies before
++	  publishing a domain. Leave disabled until those dependencies are proven.
++
+ config MTK_SCPSYS
+ 	bool "MediaTek SCPSYS Support"
+ 	default ARCH_MEDIATEK
+diff --git a/drivers/pmdomain/mediatek/Makefile b/drivers/pmdomain/mediatek/Makefile
+index b424f1e..243ea91 100644
+--- a/drivers/pmdomain/mediatek/Makefile
++++ b/drivers/pmdomain/mediatek/Makefile
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-$(CONFIG_MTK_MFG_PM_DOMAIN)		+= mtk-mfg-pmdomain.o
++obj-$(CONFIG_MTK_MT6878_GPUEB_POWER) += mt6878-gpueb-power.o
+ obj-$(CONFIG_MTK_SCPSYS)		+= mtk-scpsys.o
+ obj-$(CONFIG_MTK_SCPSYS_PM_DOMAINS) 	+= mtk-pm-domains.o
+ obj-$(CONFIG_AIROHA_CPU_PM_DOMAIN) 	+= airoha-cpu-pmdomain.o
+diff --git a/drivers/pmdomain/mediatek/mt6878-gpueb-power.c b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
+new file mode 100644
+index 0000000..4f3e230
+--- /dev/null
++++ b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
+@@ -0,0 +1,52 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/export.h>
++#include <linux/module.h>
++#include <linux/soc/mediatek/mt6878-gpueb-power.h>
++
++static int mt6878_gpueb_domain_transition(struct generic_pm_domain *genpd, bool on)
++{
++	struct mt6878_gpueb_domain *domain =
++		container_of(genpd, struct mt6878_gpueb_domain, genpd);
++	int ret;
++
++	mutex_lock(domain->session_lock);
++	ret = mt6878_gpueb_power_step(&domain->state, domain->ops, domain->ctx, on);
++	mutex_unlock(domain->session_lock);
++	return ret;
++}
++
++static int mt6878_gpueb_domain_on(struct generic_pm_domain *genpd)
++{
++	return mt6878_gpueb_domain_transition(genpd, true);
++}
++
++static int mt6878_gpueb_domain_off(struct generic_pm_domain *genpd)
++{
++	return mt6878_gpueb_domain_transition(genpd, false);
++}
++
++int mt6878_gpueb_domain_prepare(struct mt6878_gpueb_domain *domain,
++			       const struct mt6878_gpueb_power_ops *ops,
++			       void *ctx, struct mutex *session_lock)
++{
++	int ret;
++
++	if (!domain || !session_lock)
++		return -EINVAL;
++	mutex_lock(session_lock);
++	ret = mt6878_gpueb_power_arm(&domain->state, ops, ctx);
++	if (!ret) {
++		domain->ops = ops;
++		domain->ctx = ctx;
++		domain->session_lock = session_lock;
++		domain->genpd.name = "mt6878-gpueb-mfg";
++		domain->genpd.power_on = mt6878_gpueb_domain_on;
++		domain->genpd.power_off = mt6878_gpueb_domain_off;
++	}
++	mutex_unlock(session_lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mt6878_gpueb_domain_prepare);
++
++MODULE_DESCRIPTION("MT6878 GPUEB-owned whole-GPU power transaction backend");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/mt6315-regulator.c b/drivers/regulator/mt6315-regulator.c
+index 231e64f..9e2b7e4 100644
+--- a/drivers/regulator/mt6315-regulator.c
++++ b/drivers/regulator/mt6315-regulator.c
+@@ -18,6 +18,7 @@
+ struct mt6315_regulator_info {
+ 	struct regulator_desc desc;
+ 	u32 status_reg;
++	u32 da_vsel_reg;
+ 	u32 lp_mode_mask;
+ 	u32 lp_mode_shift;
+ };
+@@ -52,6 +53,7 @@ struct mt6315_chip {
+ 		.of_map_mode = mt6315_map_mode,			\
+ 	},							\
+ 	.status_reg = _bid##_DBG4,				\
++	.da_vsel_reg = _bid##_DBG0,				\
+ 	.lp_mode_mask = BIT(_bid),				\
+ 	.lp_mode_shift = _bid,					\
+ }
+@@ -115,6 +117,8 @@ static int mt6315_regulator_set_mode(struct regulator_dev *rdev,
+ 	info = container_of_const(rdev->desc, struct mt6315_regulator_info, desc);
+ 	modeset_mask = init->modeset_mask[rdev_get_id(rdev)];
+ 	curr_mode = mt6315_regulator_get_mode(rdev);
++	if (curr_mode < 0)
++		return curr_mode;
+ 	switch (mode) {
+ 	case REGULATOR_MODE_FAST:
+ 		ret = regmap_update_bits(rdev->regmap,
+@@ -134,6 +138,8 @@ static int mt6315_regulator_set_mode(struct regulator_dev *rdev,
+ 						 info->lp_mode_mask,
+ 						 0);
+ 			usleep_range(100, 110);
++		} else if (curr_mode == REGULATOR_MODE_NORMAL) {
++			ret = 0;
+ 		} else {
+ 			ret = -EINVAL;
+ 		}
+@@ -176,11 +182,31 @@ static int mt6315_get_status(struct regulator_dev *rdev)
+ 	return (regval & BIT(0)) ? REGULATOR_STATUS_ON : REGULATOR_STATUS_OFF;
+ }
+ 
++static int mt6315_get_voltage_sel(struct regulator_dev *rdev)
++{
++	const struct mt6315_regulator_info *info;
++	unsigned int status, selector, reg;
++	int ret;
++
++	info = container_of(rdev->desc, struct mt6315_regulator_info, desc);
++	ret = regmap_read(rdev->regmap, info->status_reg, &status);
++	if (ret)
++		return ret;
++
++	/* Firmware can own the active selector while the buck is enabled. */
++	reg = status & BIT(0) ? info->da_vsel_reg : rdev->desc->vsel_reg;
++	ret = regmap_read(rdev->regmap, reg, &selector);
++	if (ret)
++		return ret;
++
++	return selector & rdev->desc->vsel_mask;
++}
++
+ static const struct regulator_ops mt6315_volt_range_ops = {
+ 	.list_voltage = regulator_list_voltage_linear_range,
+ 	.map_voltage = regulator_map_voltage_linear_range,
+ 	.set_voltage_sel = regulator_set_voltage_sel_regmap,
+-	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.get_voltage_sel = mt6315_get_voltage_sel,
+ 	.set_voltage_time_sel = regulator_set_voltage_time_sel,
+ 	.enable = regulator_enable_regmap,
+ 	.disable = regulator_disable_regmap,
+@@ -213,6 +239,153 @@ static const struct of_device_id mt6315_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, mt6315_of_match);
+ 
++static int mt6315_described_rails(struct device *dev)
++{
++	struct device_node *regulators, *child;
++	int mask = 0;
++	int i;
++
++	regulators = of_get_child_by_name(dev->of_node, "regulators");
++	if (!regulators)
++		return GENMASK(MT6315_VBUCK_MAX - 1, 0);
++	if (of_device_is_available(regulators)) {
++		for (i = MT6315_VBUCK1; i < MT6315_VBUCK_MAX; i++) {
++			child = of_get_child_by_name(regulators,
++						   mt6315_regulators[i].desc.of_match);
++			if (of_device_is_available(child))
++				mask |= BIT(i);
++			of_node_put(child);
++		}
++	}
++	of_node_put(regulators);
++
++	return mask ? mask : -ENODEV;
++}
++
++static int mt6315_init_mode_masks(struct device *dev, unsigned int usid,
++				  struct mt_regulator_init_data *init_data)
++{
++	u32 mask;
++	int i, ret;
++
++	switch (usid) {
++	case MT6315_PP:
++		mask = BIT(MT6315_VBUCK1) | BIT(MT6315_VBUCK2) |
++		       BIT(MT6315_VBUCK4);
++		break;
++	case MT6315_SP:
++	case MT6315_RP:
++		mask = BIT(MT6315_VBUCK1) | BIT(MT6315_VBUCK2);
++		break;
++	default:
++		mask = BIT(MT6315_VBUCK1);
++		break;
++	}
++
++	/* Some boards use independent phases despite sharing the same USID. */
++	if (of_find_property(dev->of_node, "mediatek,buck1-mode-mask", NULL)) {
++		ret = of_property_read_u32(dev->of_node, "mediatek,buck1-mode-mask", &mask);
++		if (ret)
++			return ret;
++		if (!(mask & BIT(MT6315_VBUCK1)) ||
++		    (mask & ~GENMASK(MT6315_VBUCK_MAX - 1, 0)))
++			return -EINVAL;
++	}
++
++	init_data->modeset_mask[MT6315_VBUCK1] = mask;
++	for (i = MT6315_VBUCK2; i < MT6315_VBUCK_MAX; i++)
++		init_data->modeset_mask[i] = BIT(i);
++
++	return 0;
++}
++
++static bool mt6315_mode_mask_owned(struct device *dev, u32 rails, u32 phases)
++{
++	/* Preserve legacy coupled outputs unless the board declares its phases. */
++	if (!of_find_property(dev->of_node, "mediatek,buck1-mode-mask", NULL))
++		return true;
++
++	return !(rails & BIT(MT6315_VBUCK1)) || !(phases & ~rails);
++}
++
++struct mt6315_vgpu_snapshot {
++	u32 status;
++	u32 selector;
++	u32 selector_reg;
++};
++
++static bool mt6315_vgpu_readable_reg(struct device *dev, unsigned int reg)
++{
++	(void)dev;
++	return reg == MT6315_VBUCK2_DBG4 || reg == MT6315_VBUCK2_DBG0 ||
++	       reg == MT6315_BUCK_TOP_ELR2;
++}
++
++static bool mt6315_vgpu_writeable_reg(struct device *dev, unsigned int reg)
++{
++	(void)dev;
++	(void)reg;
++	return false;
++}
++
++static const struct regmap_config mt6315_vgpu_observer_config = {
++	.reg_bits = 16,
++	.val_bits = 8,
++	.max_register = 0x16d0,
++	.cache_type = REGCACHE_NONE,
++	.readable_reg = mt6315_vgpu_readable_reg,
++	.writeable_reg = mt6315_vgpu_writeable_reg,
++};
++
++static int mt6315_read_vgpu(struct regmap *regmap,
++			    struct mt6315_vgpu_snapshot *snapshot)
++{
++	unsigned int status, selector, reg, after;
++	int ret;
++
++	ret = regmap_read(regmap, MT6315_VBUCK2_DBG4, &status);
++	if (ret)
++		return ret;
++	reg = status & BIT(0) ? MT6315_VBUCK2_DBG0 : MT6315_BUCK_TOP_ELR2;
++	ret = regmap_read(regmap, reg, &selector);
++	if (ret)
++		return ret;
++	ret = regmap_read(regmap, MT6315_VBUCK2_DBG4, &after);
++	if (ret)
++		return ret;
++	if ((status ^ after) & BIT(0))
++		return -EAGAIN;
++	selector &= 0xff;
++	if (selector >= 0xc0)
++		return -ERANGE;
++	snapshot->status = status;
++	snapshot->selector = selector;
++	snapshot->selector_reg = reg;
++	return 0;
++}
++
++static int mt6315_observe_vgpu(struct spmi_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt6315_vgpu_snapshot snapshot;
++	struct regmap *regmap;
++	int ret;
++
++	if (pdev->usid != 6 ||
++	    !of_device_is_compatible(dev->of_node, "mediatek,mt6319-regulator"))
++		return dev_err_probe(dev, -EINVAL, "VGPU observer requires MT6319 USID 6\n");
++	regmap = devm_regmap_init_spmi_ext(pdev, &mt6315_vgpu_observer_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++	ret = mt6315_read_vgpu(regmap, &snapshot);
++	if (ret)
++		return dev_err_probe(dev, ret, "VGPU snapshot failed\n");
++	dev_info(dev, "VGPU read-only: status=%#x selector=%#x source=%#x uV=%u; ownership unproven\n",
++		 snapshot.status, snapshot.selector, snapshot.selector_reg,
++		 snapshot.selector * 6250);
++	return 0;
++}
++
+ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -221,7 +394,14 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ 	struct mt_regulator_init_data *init_data;
+ 	struct regulator_config config = {};
+ 	struct regulator_dev *rdev;
+-	int i;
++	int i, ret, mask;
++
++	if (of_property_read_bool(dev->of_node, "mediatek,observe-vgpu-only"))
++		return mt6315_observe_vgpu(pdev);
++
++	mask = mt6315_described_rails(dev);
++	if (mask < 0)
++		return dev_err_probe(dev, mask, "No available BUCK rails\n");
+ 
+ 	regmap = devm_regmap_init_spmi_ext(pdev, &mt6315_regmap_config);
+ 	if (IS_ERR(regmap))
+@@ -235,21 +415,14 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ 	if (!init_data)
+ 		return -ENOMEM;
+ 
+-	switch (pdev->usid) {
+-	case MT6315_PP:
+-		init_data->modeset_mask[MT6315_VBUCK1] = BIT(MT6315_VBUCK1) | BIT(MT6315_VBUCK2) |
+-							 BIT(MT6315_VBUCK4);
+-		break;
+-	case MT6315_SP:
+-	case MT6315_RP:
+-		init_data->modeset_mask[MT6315_VBUCK1] = BIT(MT6315_VBUCK1) | BIT(MT6315_VBUCK2);
+-		break;
+-	default:
+-		init_data->modeset_mask[MT6315_VBUCK1] = BIT(MT6315_VBUCK1);
+-		break;
+-	}
+-	for (i = MT6315_VBUCK2; i < MT6315_VBUCK_MAX; i++)
+-		init_data->modeset_mask[i] = BIT(i);
++	ret = mt6315_init_mode_masks(dev, pdev->usid, init_data);
++	if (ret)
++		return dev_err_probe(dev, ret, "Invalid BUCK mode mask\n");
++
++	/* Explicit mode changes must not write phases outside this provider. */
++	if (!mt6315_mode_mask_owned(dev, mask,
++				    init_data->modeset_mask[MT6315_VBUCK1]))
++		return dev_err_probe(dev, -EINVAL, "BUCK mode mask includes unowned rails\n");
+ 
+ 	chip->dev = dev;
+ 	chip->regmap = regmap;
+@@ -258,6 +431,8 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ 	config.dev = dev;
+ 	config.regmap = regmap;
+ 	for (i = MT6315_VBUCK1; i < MT6315_VBUCK_MAX; i++) {
++		if (!(mask & BIT(i)))
++			continue;
+ 		config.driver_data = init_data;
+ 		rdev = devm_regulator_register(dev, &mt6315_regulators[i].desc, &config);
+ 		if (IS_ERR(rdev)) {
+@@ -270,16 +445,34 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+ 	return 0;
+ }
+ 
++static int mt6315_prepare_poweroff(struct regmap *regmap)
++{
++	int ret, cleanup;
++
++	ret = regmap_write(regmap, MT6315_TOP_TMA_KEY_H, PROTECTION_KEY_H);
++	if (!ret)
++		ret = regmap_write(regmap, MT6315_TOP_TMA_KEY, PROTECTION_KEY);
++	if (!ret)
++		ret = regmap_update_bits(regmap, MT6315_TOP2_ELR7, 1, 1);
++	cleanup = regmap_write(regmap, MT6315_TOP_TMA_KEY, 0);
++	if (!ret)
++		ret = cleanup;
++	cleanup = regmap_write(regmap, MT6315_TOP_TMA_KEY_H, 0);
++	if (!ret)
++		ret = cleanup;
++
++	return ret;
++}
++
+ static void mt6315_regulator_shutdown(struct spmi_device *pdev)
+ {
+ 	struct mt6315_chip *chip = dev_get_drvdata(&pdev->dev);
+-	int ret = 0;
++	int ret;
+ 
+-	ret |= regmap_write(chip->regmap, MT6315_TOP_TMA_KEY_H, PROTECTION_KEY_H);
+-	ret |= regmap_write(chip->regmap, MT6315_TOP_TMA_KEY, PROTECTION_KEY);
+-	ret |= regmap_update_bits(chip->regmap, MT6315_TOP2_ELR7, 1, 1);
+-	ret |= regmap_write(chip->regmap, MT6315_TOP_TMA_KEY, 0);
+-	ret |= regmap_write(chip->regmap, MT6315_TOP_TMA_KEY_H, 0);
++	if (of_property_read_bool(pdev->dev.of_node, "mediatek,observe-vgpu-only"))
++		return;
++
++	ret = mt6315_prepare_poweroff(chip->regmap);
+ 	if (ret < 0)
+ 		dev_err(&pdev->dev, "[%#x] Failed to enable power off sequence. %d\n",
+ 			   pdev->usid, ret);
+diff --git a/drivers/regulator/mt6363-tetris-regulator.c b/drivers/regulator/mt6363-tetris-regulator.c
+new file mode 100644
+index 0000000..5b3ecbf
+--- /dev/null
++++ b/drivers/regulator/mt6363-tetris-regulator.c
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Minimal regulator support for MediaTek MT6363 connectivity rails.
++ */
++
++#include <linux/mfd/mt6363/registers.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++
++static const unsigned int mt6363_vcn13_voltages[] = {
++	900000, 1000000, 1100000, 1200000,
++	1300000, 1700000, 1800000, 1810000,
++};
++
++static const unsigned int mt6363_vrfio18_voltages[] = {
++	600000, 700000, 800000, 900000,
++	1000000, 1100000, 1200000, 1300000,
++	1400000, 1500000, 1600000, 1700000,
++	1800000, 1900000, 2000000, 2100000,
++};
++
++static const struct linear_range mt6363_vsram_cpum_ranges[] = {
++	REGULATOR_LINEAR_RANGE(400000, 0, 0x7f, 6250),
++};
++
++static const struct regulator_ops mt6363_ldo_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.list_voltage = regulator_list_voltage_table,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++};
++
++static const struct regulator_ops mt6363_linear_ops = {
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.list_voltage = regulator_list_voltage_linear_range,
++	.map_voltage = regulator_map_voltage_linear_range,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++};
++
++static const struct regulator_desc mt6363_regulators[] = {
++	{
++		.name = "vcn13",
++		.of_match = "vcn13",
++		.ops = &mt6363_ldo_ops,
++		.type = REGULATOR_VOLTAGE,
++		.owner = THIS_MODULE,
++		.volt_table = mt6363_vcn13_voltages,
++		.n_voltages = ARRAY_SIZE(mt6363_vcn13_voltages),
++		.enable_reg = MT6363_VCN13_ENABLE,
++		.enable_mask = BIT(0),
++		.vsel_reg = MT6363_VCN13_VSEL,
++		.vsel_mask = GENMASK(3, 0),
++	},
++	{
++		.name = "vrfio18",
++		.of_match = "vrfio18",
++		.ops = &mt6363_ldo_ops,
++		.type = REGULATOR_VOLTAGE,
++		.owner = THIS_MODULE,
++		.volt_table = mt6363_vrfio18_voltages,
++		.n_voltages = ARRAY_SIZE(mt6363_vrfio18_voltages),
++		.enable_reg = MT6363_VRFIO18_ENABLE,
++		.enable_mask = BIT(0),
++		.vsel_reg = MT6363_VRFIO18_VSEL,
++		.vsel_mask = GENMASK(3, 0),
++	},
++	{
++		.name = "vsram-cpum",
++		.of_match = "vsram-cpum",
++		.ops = &mt6363_linear_ops,
++		.type = REGULATOR_VOLTAGE,
++		.owner = THIS_MODULE,
++		.linear_ranges = mt6363_vsram_cpum_ranges,
++		.n_linear_ranges = ARRAY_SIZE(mt6363_vsram_cpum_ranges),
++		.n_voltages = 0x80,
++		.enable_reg = MT6363_VSRAM_CPUM_ENABLE,
++		.enable_mask = BIT(0),
++		.enable_time = 180,
++		.vsel_reg = MT6363_VSRAM_CPUM_VSEL,
++		.vsel_mask = GENMASK(6, 0),
++	},
++};
++
++static int mt6363_regulator_probe(struct platform_device *pdev)
++{
++	struct regulator_config config = {};
++	struct regmap *regmap;
++	unsigned int i;
++
++	regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!regmap)
++		return dev_err_probe(&pdev->dev, -ENODEV,
++				     "failed to get parent regmap\n");
++
++	config.dev = &pdev->dev;
++	config.regmap = regmap;
++
++	for (i = 0; i < ARRAY_SIZE(mt6363_regulators); i++) {
++		struct regulator_dev *rdev;
++		struct device_node *np;
++		bool available;
++
++		/*
++		 * Do not register unmodelled rails. Besides keeping this provider
++		 * compile-only for VSRAM_CPUM, this prevents regulator late cleanup
++		 * from changing a bootloader-owned rail which has no DT contract.
++		 */
++		np = of_get_child_by_name(pdev->dev.of_node,
++					  mt6363_regulators[i].of_match);
++		available = of_device_is_available(np);
++		of_node_put(np);
++		if (!available)
++			continue;
++
++		rdev = devm_regulator_register(&pdev->dev,
++					      &mt6363_regulators[i], &config);
++		if (IS_ERR(rdev))
++			return dev_err_probe(&pdev->dev, PTR_ERR(rdev),
++					     "failed to register %s\n",
++					     mt6363_regulators[i].name);
++	}
++
++	return 0;
++}
++
++static const struct of_device_id mt6363_regulator_of_match[] = {
++	{ .compatible = "mediatek,mt6363-tetris-regulator" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6363_regulator_of_match);
++
++static struct platform_driver mt6363_regulator_driver = {
++	.probe = mt6363_regulator_probe,
++	.driver = {
++		.name = "mt6363-tetris-regulator",
++		.of_match_table = mt6363_regulator_of_match,
++	},
++};
++module_platform_driver(mt6363_regulator_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6363 connectivity regulator driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/dt-bindings/power/mediatek,mt6878-mfg-power.h b/include/dt-bindings/power/mediatek,mt6878-mfg-power.h
+new file mode 100644
+index 0000000..fb71c2b
+--- /dev/null
++++ b/include/dt-bindings/power/mediatek,mt6878-mfg-power.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++#ifndef _DT_BINDINGS_POWER_MEDIATEK_MT6878_MFG_POWER_H
++#define _DT_BINDINGS_POWER_MEDIATEK_MT6878_MFG_POWER_H
++
++#define MT6878_MFG_PD_MFG1	1
++#define MT6878_MFG_PD_MFG2	2
++#define MT6878_MFG_PD_MFG3	3
++#define MT6878_MFG_PD_MFG5	5
++#define MT6878_MFG_PD_MFG9	9
++#define MT6878_MFG_PD_MFG10	10
++
++#define MT6878_MFG_PD_NR		11
++
++#endif /* _DT_BINDINGS_POWER_MEDIATEK_MT6878_MFG_POWER_H */
+diff --git a/include/linux/soc/mediatek/mt6878-gpueb-power-core.h b/include/linux/soc/mediatek/mt6878-gpueb-power-core.h
+new file mode 100644
+index 0000000..0c6615b
+--- /dev/null
++++ b/include/linux/soc/mediatek/mt6878-gpueb-power-core.h
+@@ -0,0 +1,175 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _MT6878_GPUEB_POWER_CORE_H
++#define _MT6878_GPUEB_POWER_CORE_H
++
++#include <linux/errno.h>
++#include <linux/types.h>
++
++/*
++ * Nothing 4.1 device-modules ee2be53cb75670b548948636a0db1d1ff112bf12:
++ * gpufreq/v2/{gpufreq_v2.c,include/gpufreq_ipi.h,include/gpufreq_v2.h}.
++ * MT6878 has no AP power_control backend: GPUEB owns nested MFG-RPC.
++ * ARM64 ABI: 32 bytes; union aligned at byte 16, not byte 12.
++ */
++#define MT6878_GPUEB_POWER_CMD 6U
++#define MT6878_GPUEB_POWER_WORDS 8U
++#define MT6878_GPUEB_TIMEOUT_MS 10000U
++
++/*
++ * Linux owner contract, NOT firmware bits. The transport owner must prove:
++ * completed GPR13/session + INIT_SHARED_MEM handshake, enabled power_control,
++ * exclusive command channel/power-count ownership, and lifetime-held MFG0,
++ * supplies and clocks. An inventory DT or readable PMIC is not proof.
++ */
++#define MT6878_GPUEB_SESSION_READY (1U << 0)
++#define MT6878_GPUEB_SHARED_READY (1U << 1)
++#define MT6878_GPUEB_POWER_ALLOWED (1U << 2)
++#define MT6878_GPUEB_EXCLUSIVE (1U << 3)
++#define MT6878_GPUEB_MFG0_HELD (1U << 4)
++#define MT6878_GPUEB_SUPPLIES_HELD (1U << 5)
++#define MT6878_GPUEB_CLOCKS_HELD (1U << 6)
++#define MT6878_GPUEB_REQUIRED ((1U << 7) - 1)
++
++struct mt6878_gpueb_observation {
++	u64 epoch;
++	u32 magic;
++	u32 proven;
++	int power_count;
++};
++
++/*
++ * snapshot must be coherent and read-only; no debug clock/GPU MMIO access.
++ * transfer sends exactly one bounded request, returns Linux errno or zero,
++ * and extracts signed return_value from a completion belonging to this request.
++ * No retry, fallback, abort(), handshake or firmware loading in callbacks.
++ * The adapter must translate IPI_ACTION_DONE to zero, not pass vendor codes.
++ * Vendor does not prove reply magic/target echo: do not invent such checks.
++ * Caller holds the exclusive session lock across snapshot/transfer/snapshot.
++ */
++struct mt6878_gpueb_power_ops {
++	int (*snapshot)(void *ctx, struct mt6878_gpueb_observation *observation);
++	int (*transfer)(void *ctx, const u32 *words, unsigned int count,
++			unsigned int timeout_ms, int *power_count);
++};
++
++struct mt6878_gpueb_power_state {
++	u64 epoch;
++	u32 magic;
++	bool armed;
++	bool on;
++	int first_error;
++};
++
++static inline int
++mt6878_gpueb_observation_valid(const struct mt6878_gpueb_observation *o)
++{
++	if (!o)
++		return -EINVAL;
++	if (!o->epoch || !o->magic)
++		return -ENOTCONN;
++	if ((o->proven & MT6878_GPUEB_REQUIRED) != MT6878_GPUEB_REQUIRED)
++		return -EACCES;
++	if (o->power_count < 0)
++		return -EPROTO;
++	return 0;
++}
++
++/* Only arm a fresh, zeroed state. Failure never resets a poisoned session. */
++static inline int
++mt6878_gpueb_power_arm(struct mt6878_gpueb_power_state *state,
++		      const struct mt6878_gpueb_power_ops *ops, void *ctx)
++{
++	struct mt6878_gpueb_observation o = {};
++	int ret;
++
++	if (!state)
++		return -EINVAL;
++	if (state->first_error)
++		return state->first_error;
++	if (state->armed)
++		return -EALREADY;
++	if (!ops || !ops->snapshot || !ops->transfer)
++		return -EINVAL;
++	ret = ops->snapshot(ctx, &o);
++	if (ret)
++		return ret < 0 ? ret : -EPROTO;
++	ret = mt6878_gpueb_observation_valid(&o);
++	if (ret)
++		return ret;
++	/* Never adopt a reference inherited from vendor/warm boot. */
++	if (o.power_count)
++		return -EBUSY;
++	state->epoch = o.epoch;
++	state->magic = o.magic;
++	state->armed = true;
++	return 0;
++}
++
++static inline int
++mt6878_gpueb_power_poison(struct mt6878_gpueb_power_state *state, int error)
++{
++	if (!state)
++		return -EINVAL;
++	if (!state->first_error)
++		state->first_error = error < 0 ? error : -EPROTO;
++	return state->first_error;
++}
++
++static inline int
++mt6878_gpueb_power_step(struct mt6878_gpueb_power_state *state,
++		       const struct mt6878_gpueb_power_ops *ops, void *ctx,
++		       bool on)
++{
++	struct mt6878_gpueb_observation o = {};
++	u32 words[MT6878_GPUEB_POWER_WORDS] = {};
++	int count = -EPROTO, ret;
++
++	if (!state)
++		return -EINVAL;
++	if (state->first_error)
++		return state->first_error;
++	if (!state->armed)
++		return -ENOTCONN;
++	if (!ops || !ops->snapshot || !ops->transfer)
++		return mt6878_gpueb_power_poison(state, -EINVAL);
++	ret = ops->snapshot(ctx, &o);
++	if (ret)
++		return mt6878_gpueb_power_poison(state, ret);
++	ret = mt6878_gpueb_observation_valid(&o);
++	if (ret)
++		return mt6878_gpueb_power_poison(state, ret);
++	if (o.epoch != state->epoch || o.magic != state->magic)
++		return mt6878_gpueb_power_poison(state, -ESTALE);
++	if (o.power_count != (int)state->on)
++		return mt6878_gpueb_power_poison(state, -EBUSY);
++	if (state->on == on)
++		return 0;
++
++	words[0] = state->magic;
++	words[1] = MT6878_GPUEB_POWER_CMD;
++	words[4] = on; /* GPU_PWR_OFF=0, GPU_PWR_ON=1; target/padding zero. */
++	ret = ops->transfer(ctx, words, MT6878_GPUEB_POWER_WORDS,
++			    MT6878_GPUEB_TIMEOUT_MS, &count);
++	if (ret)
++		return mt6878_gpueb_power_poison(state, ret);
++	if (count < 0)
++		return mt6878_gpueb_power_poison(state, count);
++	if (count != (int)on)
++		return mt6878_gpueb_power_poison(state, -EPROTO);
++
++	o = (struct mt6878_gpueb_observation) {};
++	ret = ops->snapshot(ctx, &o);
++	if (ret)
++		return mt6878_gpueb_power_poison(state, ret);
++	ret = mt6878_gpueb_observation_valid(&o);
++	if (ret)
++		return mt6878_gpueb_power_poison(state, ret);
++	if (o.epoch != state->epoch || o.magic != state->magic)
++		return mt6878_gpueb_power_poison(state, -ESTALE);
++	if (o.power_count != count)
++		return mt6878_gpueb_power_poison(state, -EPROTO);
++	state->on = on;
++	return 0;
++}
++
++#endif
+diff --git a/include/linux/soc/mediatek/mt6878-gpueb-power.h b/include/linux/soc/mediatek/mt6878-gpueb-power.h
+new file mode 100644
+index 0000000..8104ef3
+--- /dev/null
++++ b/include/linux/soc/mediatek/mt6878-gpueb-power.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_MT6878_GPUEB_POWER_H
++#define _LINUX_MT6878_GPUEB_POWER_H
++
++#include <linux/mutex.h>
++#include <linux/pm_domain.h>
++#include <linux/soc/mediatek/mt6878-gpueb-power-core.h>
++
++struct mt6878_gpueb_domain {
++	struct generic_pm_domain genpd;
++	struct mt6878_gpueb_power_state state;
++	const struct mt6878_gpueb_power_ops *ops;
++	void *ctx;
++	/* Owner's lock, shared with all GPUEB commands and reset handling. */
++	struct mutex *session_lock;
++};
++
++/*
++ * Prepare only; no provider registration, DT match, power writes or firmware
++ * loading. Caller owns object/ops/context/lock for the entire genpd lifetime.
++ * Must use a fresh zeroed object; may not reprepare after an uncertain transfer.
++ * On success owner may call pm_genpd_init(..., true), then attach the proven
++ * MFG0 parent and publish the provider. Never publish the 0052 raw RPC provider
++ * alongside this whole-GPU domain: that would create competing power owners.
++ */
++int mt6878_gpueb_domain_prepare(struct mt6878_gpueb_domain *domain,
++			       const struct mt6878_gpueb_power_ops *ops,
++			       void *ctx, struct mutex *session_lock);
++#endif

@@ -1,0 +1,1985 @@
+Subject: [PATCH] mt6878: consolidate Tetris charging support
+
+Add MT6375 charging, battery telemetry, Tetris charging policy and compile-only BC1.2 helpers.
+---
+
+diff --git a/Documentation/devicetree/bindings/power/supply/mediatek,mt6375-charger.yaml b/Documentation/devicetree/bindings/power/supply/mediatek,mt6375-charger.yaml
+new file mode 100644
+index 0000000..e341636
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/mediatek,mt6375-charger.yaml
+@@ -0,0 +1,25 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/mediatek,mt6375-charger.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6375 battery charger
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  The MT6375 charger is a child of the MT6375 PMIC. Its registers are
++  accessed through the regmap exported by the parent device.
++
++properties:
++  compatible:
++    const: mediatek,mt6375-charger
++
++required:
++  - compatible
++
++additionalProperties: false
++
++...
+diff --git a/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml b/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml
+new file mode 100644
+index 0000000..1219021
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml
+@@ -0,0 +1,48 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/nothing,tetris-charging-policy.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Nothing Tetris charging policy
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description: |
++  Board charging policy for the Nothing CMF Phone 1. The policy reads battery
++  temperature and battery information from a gauge power supply and programs
++  a charger power supply through the standard power-supply interface.
++
++properties:
++  compatible:
++    const: nothing,tetris-charging-policy
++
++  battery-supply:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Battery gauge power supply used for temperature and limits.
++
++  charger-supply:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Charger power supply controlled by the policy.
++
++  source-supply:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: TCPM power supply which describes the connected source.
++
++required:
++  - compatible
++  - battery-supply
++  - charger-supply
++  - source-supply
++
++additionalProperties: false
++
++examples:
++  - |
++    charging-policy {
++        compatible = "nothing,tetris-charging-policy";
++        battery-supply = <&battery_gauge>;
++        charger-supply = <&charger>;
++        source-supply = <&tcpc>;
++    };
+diff --git a/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml b/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml
+new file mode 100644
+index 0000000..f28c69f
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml
+@@ -0,0 +1,46 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Nothing Tetris MT6375 battery gauge monitor
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  Access to the MT6375 fuel-gauge current and coulomb counters and to the
++  Nothing Tetris battery thermistor. The monitor is a child of the MT6375
++  PMIC. It estimates state of charge from the measured voltage and current
++  using the battery characteristics referenced by monitored-battery, but does
++  not control charging.
++
++properties:
++  compatible:
++    const: nothing,tetris-mt6375-gauge-monitor
++
++  io-channels:
++    minItems: 3
++    maxItems: 3
++
++  io-channel-names:
++    items:
++      - const: battery-voltage
++      - const: battery-temperature
++      - const: reference-voltage
++
++  monitored-battery: true
++
++required:
++  - compatible
++  - io-channels
++  - io-channel-names
++  - monitored-battery
++
++allOf:
++  - $ref: power-supply.yaml#
++
++unevaluatedProperties: false
++
++...
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+index fd7e391..67074ab 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -72,6 +72,34 @@
+ 		};
+ 	};
+ 
++	battery: battery {
++		compatible = "simple-battery";
++		device-chemistry = "lithium-ion-polymer";
++		voltage-min-design-microvolt = <3350000>;
++		voltage-max-design-microvolt = <4480000>;
++		charge-full-design-microamp-hours = <5060000>;
++		constant-charge-current-max-microamp = <2050000>;
++		constant-charge-voltage-max-microvolt = <4490000>;
++		factory-internal-resistance-micro-ohms = <74000>;
++		ocv-capacity-celsius = <25>;
++		/* Nothing OS 4.1 MT6878 T1 profile, converted to uV and %. */
++		ocv-capacity-table-0 = <4479400 100>, <4424960 95>,
++			<4377764 90>, <4323630 85>, <4262896 80>,
++			<4200170 75>, <4139452 70>, <4082364 65>,
++			<4030100 60>, <3969034 55>, <3912080 50>,
++			<3877608 45>, <3849900 40>, <3827080 35>,
++			<3808444 30>, <3783900 25>, <3758476 20>,
++			<3731888 15>, <3700204 10>, <3688580 5>,
++			<3402600 0>;
++	};
++
++	charging-policy {
++		compatible = "nothing,tetris-charging-policy";
++		battery-supply = <&mt6375_gauge>;
++		charger-supply = <&mt6375_charger>;
++		source-supply = <&mt6375_typec>;
++	};
++
+ };
+ 
+ &i2c2 {
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index f0ede1c..0cac155 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -731,6 +731,19 @@ config CHARGER_MT6370
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called "mt6370-charger".
+ 
++config CHARGER_MT6375
++	tristate "MediaTek MT6375 charger controller"
++	depends on MFD_MT6375
++	select LINEAR_RANGES
++	help
++	  Say Y here to enable control of the charger integrated in the
++	  MediaTek MT6375 PMIC. The driver exposes input and charge current,
++	  input and charge voltage, charge enable and charger status through
++	  the power supply class.
++
++	  This driver does not implement source detection, USB Power Delivery
++	  policy or automatic input-current selection.
++
+ config CHARGER_QCOM_SMBB
+ 	tristate "Qualcomm Switch-Mode Battery Charger and Boost"
+ 	depends on MFD_SPMI_PMIC || COMPILE_TEST
+@@ -1186,4 +1199,28 @@ config MACSMC_POWER
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
++config BATTERY_MT6375_GAUGE_MONITOR
++	tristate "Nothing Tetris MT6375 read-only gauge monitor"
++	depends on IIO && MFD_MT6375
++	select ADC_BATTERY_HELPER
++	help
++	  Register a read-only battery power supply using the MT6375 battery
++	  AUXADC and latched fuel-gauge counters. This driver reports voltage,
++	  current, thermistor temperature and charge counter, and estimates state
++	  of charge with the standard ADC battery helper. It does not configure
++	  charging.
++
++config CHARGER_NOTHING_TETRIS_POLICY
++	tristate "Nothing Tetris conservative charging policy"
++	depends on OF
++	depends on CHARGER_MT6375
++	depends on BATTERY_MT6375_GAUGE_MONITOR
++	depends on TYPEC_TCPM
++	depends on TYPEC_TCPCI_MT6375
++	help
++	  Enforce conservative charging limits and battery temperature cutoffs on
++	  the Nothing Tetris. The policy controls the MT6375 charger exclusively
++	  through public power-supply properties and reads temperature and battery
++	  information from the MT6375 gauge power supply.
++
+ endif # POWER_SUPPLY
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index 31fe4a1..0c7d6fd 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -94,6 +94,7 @@ obj-$(CONFIG_CHARGER_MAX8998)	+= max8998_charger.o
+ obj-$(CONFIG_CHARGER_MP2629)	+= mp2629_charger.o
+ obj-$(CONFIG_CHARGER_MT6360)	+= mt6360_charger.o
+ obj-$(CONFIG_CHARGER_MT6370)	+= mt6370-charger.o
++obj-$(CONFIG_CHARGER_MT6375)	+= mt6375-charger.o
+ obj-$(CONFIG_CHARGER_QCOM_SMBB)	+= qcom_smbb.o
+ obj-$(CONFIG_BATTERY_PM8916_BMS_VM)	+= pm8916_bms_vm.o
+ obj-$(CONFIG_CHARGER_PM8916_LBC)	+= pm8916_lbc.o
+@@ -133,3 +134,5 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++obj-$(CONFIG_BATTERY_MT6375_GAUGE_MONITOR)	+= mt6375-gauge-monitor.o
++obj-$(CONFIG_CHARGER_NOTHING_TETRIS_POLICY)	+= nothing-tetris-charging-policy.o
+diff --git a/drivers/power/supply/mt6375-bc12-decode.c b/drivers/power/supply/mt6375-bc12-decode.c
+new file mode 100644
+index 0000000..f178067
+--- /dev/null
++++ b/drivers/power/supply/mt6375-bc12-decode.c
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Compile-only MT6375 BC1.2 status decoder.
++ *
++ * Source provenance:
++ * NothingOSS android_kernel_device_modules_6.1_nothing_mt6878
++ * commit ee2be53cb75670b548948636a0db1d1ff112bf12
++ * drivers/power/supply/mt6375-charger.c
++ * include/dt-bindings/mfd/mt6375.h
++ *
++ * This file is intentionally not referenced by Kconfig or Makefile. It has no
++ * driver registration, module metadata, hardware access or runtime path.
++ */
++
++#include <linux/build_bug.h>
++#include <linux/compiler_attributes.h>
++#include <linux/power_supply.h>
++#include <linux/types.h>
++
++#define MT6375_REG_BC12_FUNC		0x150
++#define MT6375_REG_BC12_STAT		0x151
++#define MT6375_FL_BC12_DN		31
++
++#define MT6375_BC12_SDP_CURRENT_UA	500000
++#define MT6375_BC12_CDP_CURRENT_UA	1500000
++#define MT6375_BC12_DCP_CURRENT_UA	2000000
++
++enum mt6375_bc12_port_stat {
++	MT6375_PORT_STAT_NOINFO,
++	MT6375_PORT_STAT_APPLE_10W = 8,
++	MT6375_PORT_STAT_SAMSUNG,
++	MT6375_PORT_STAT_APPLE_5W,
++	MT6375_PORT_STAT_APPLE_12W,
++	MT6375_PORT_STAT_UNKNOWN_TA,
++	MT6375_PORT_STAT_SDP,
++	MT6375_PORT_STAT_CDP,
++	MT6375_PORT_STAT_DCP,
++};
++
++struct mt6375_bc12_result {
++	enum power_supply_usb_type usb_type;
++	u32 current_max_ua;
++};
++
++static_assert(MT6375_REG_BC12_FUNC == 0x150);
++static_assert(MT6375_REG_BC12_STAT == 0x151);
++static_assert(MT6375_FL_BC12_DN == 31);
++static_assert(MT6375_PORT_STAT_APPLE_10W == 8);
++static_assert(MT6375_PORT_STAT_UNKNOWN_TA == 12);
++static_assert(MT6375_PORT_STAT_SDP == 13);
++static_assert(MT6375_PORT_STAT_CDP == 14);
++static_assert(MT6375_PORT_STAT_DCP == 15);
++
++static __used struct mt6375_bc12_result
++mt6375_bc12_decode_port_stat(u8 port_stat)
++{
++	switch (port_stat) {
++	case MT6375_PORT_STAT_SDP:
++		return (struct mt6375_bc12_result) {
++			.usb_type = POWER_SUPPLY_USB_TYPE_SDP,
++			.current_max_ua = MT6375_BC12_SDP_CURRENT_UA,
++		};
++	case MT6375_PORT_STAT_CDP:
++		return (struct mt6375_bc12_result) {
++			.usb_type = POWER_SUPPLY_USB_TYPE_CDP,
++			.current_max_ua = MT6375_BC12_CDP_CURRENT_UA,
++		};
++	case MT6375_PORT_STAT_APPLE_10W:
++	case MT6375_PORT_STAT_SAMSUNG:
++	case MT6375_PORT_STAT_APPLE_5W:
++	case MT6375_PORT_STAT_APPLE_12W:
++	case MT6375_PORT_STAT_UNKNOWN_TA:
++	case MT6375_PORT_STAT_DCP:
++		return (struct mt6375_bc12_result) {
++			.usb_type = POWER_SUPPLY_USB_TYPE_DCP,
++			.current_max_ua = MT6375_BC12_DCP_CURRENT_UA,
++		};
++	case MT6375_PORT_STAT_NOINFO:
++	default:
++		return (struct mt6375_bc12_result) {
++			.usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN,
++			.current_max_ua = 0,
++		};
++	}
++}
+diff --git a/drivers/power/supply/mt6375-bc12-lifecycle.c b/drivers/power/supply/mt6375-bc12-lifecycle.c
+new file mode 100644
+index 0000000..8055ac6
+--- /dev/null
++++ b/drivers/power/supply/mt6375-bc12-lifecycle.c
+@@ -0,0 +1,160 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Compile-only MT6375 BC1.2 lifecycle model.
++ *
++ * This file is intentionally absent from Kconfig and Makefile. It models the
++ * ownership contract that a future driver must satisfy before runtime wiring
++ * is allowed; it does not access hardware or register a driver.
++ */
++
++#ifdef MT6375_BC12_HOST_TEST
++#include <stdbool.h>
++#include <stdint.h>
++typedef uint32_t u32;
++typedef uint64_t u64;
++#define MT6375_BC12_USED
++#else
++#include <linux/compiler_attributes.h>
++#include <linux/types.h>
++#define MT6375_BC12_USED __used
++#endif
++
++#define MT6375_BC12_TIMEOUT_MS 1500U
++
++enum mt6375_bc12_role {
++	MT6375_BC12_ROLE_NONE,
++	MT6375_BC12_ROLE_DEVICE,
++	MT6375_BC12_ROLE_HOST,
++	MT6375_BC12_ROLE_UNKNOWN,
++};
++
++enum mt6375_bc12_action {
++	MT6375_BC12_ACTION_NONE = 0,
++	MT6375_BC12_ACTION_REQUEST_ROLE = 1U << 0,
++	MT6375_BC12_ACTION_CLAIM_DPDM = 1U << 1,
++	MT6375_BC12_ACTION_ENABLE_DETECTOR = 1U << 2,
++	MT6375_BC12_ACTION_ARM_TIMEOUT = 1U << 3,
++	MT6375_BC12_ACTION_DISABLE_DETECTOR = 1U << 4,
++	MT6375_BC12_ACTION_RELEASE_DPDM = 1U << 5,
++	MT6375_BC12_ACTION_CANCEL_TIMEOUT = 1U << 6,
++};
++
++struct mt6375_bc12_lifecycle {
++	bool attached;
++	bool role_granted;
++	bool dpdm_owned;
++	bool detector_enabled;
++	bool timeout_armed;
++	bool cleanup_pending;
++	u64 deadline_ms;
++};
++
++static u32 mt6375_bc12_cleanup_actions(struct mt6375_bc12_lifecycle *state)
++{
++	u32 actions = MT6375_BC12_ACTION_NONE;
++
++	if (state->detector_enabled)
++		actions |= MT6375_BC12_ACTION_DISABLE_DETECTOR;
++	if (state->dpdm_owned)
++		actions |= MT6375_BC12_ACTION_RELEASE_DPDM;
++	if (state->timeout_armed)
++		actions |= MT6375_BC12_ACTION_CANCEL_TIMEOUT;
++
++	state->cleanup_pending = state->detector_enabled || state->dpdm_owned;
++	return actions;
++}
++
++/* Use this for both initial probe reconciliation and every attach IRQ. */
++MT6375_BC12_USED u32 mt6375_bc12_reconcile(struct mt6375_bc12_lifecycle *state,
++				 bool power_ready, enum mt6375_bc12_role role)
++{
++	state->attached = power_ready;
++	if (!power_ready || role != MT6375_BC12_ROLE_DEVICE) {
++		state->role_granted = false;
++		return mt6375_bc12_cleanup_actions(state);
++	}
++
++	if (state->cleanup_pending)
++		return mt6375_bc12_cleanup_actions(state);
++
++	if (state->detector_enabled || state->dpdm_owned)
++		return MT6375_BC12_ACTION_NONE;
++
++	return MT6375_BC12_ACTION_REQUEST_ROLE;
++}
++
++/* A role grant must come from an arbiter that owns the live USB role. */
++MT6375_BC12_USED u32 mt6375_bc12_role_result(struct mt6375_bc12_lifecycle *state,
++				   bool granted, enum mt6375_bc12_role role)
++{
++	if (!state->attached || !granted ||
++	    role != MT6375_BC12_ROLE_DEVICE) {
++		state->role_granted = false;
++		return mt6375_bc12_cleanup_actions(state);
++	}
++
++	if (state->cleanup_pending)
++		return mt6375_bc12_cleanup_actions(state);
++
++	state->role_granted = true;
++	return MT6375_BC12_ACTION_CLAIM_DPDM |
++	       MT6375_BC12_ACTION_ENABLE_DETECTOR |
++	       MT6375_BC12_ACTION_ARM_TIMEOUT;
++}
++
++/* Record actual hardware state, including partially failed starts. */
++MT6375_BC12_USED u32 mt6375_bc12_start_result(struct mt6375_bc12_lifecycle *state,
++				    u64 now_ms, bool dpdm_owned,
++				    bool detector_enabled)
++{
++	state->dpdm_owned = dpdm_owned;
++	state->detector_enabled = detector_enabled;
++
++	if (state->attached && state->role_granted && dpdm_owned &&
++	    detector_enabled) {
++		state->timeout_armed = true;
++		state->cleanup_pending = false;
++		state->deadline_ms = now_ms + MT6375_BC12_TIMEOUT_MS;
++		return MT6375_BC12_ACTION_NONE;
++	}
++
++	state->role_granted = false;
++	return mt6375_bc12_cleanup_actions(state);
++}
++
++MT6375_BC12_USED u32 mt6375_bc12_complete(struct mt6375_bc12_lifecycle *state)
++{
++	state->role_granted = false;
++	return mt6375_bc12_cleanup_actions(state);
++}
++
++MT6375_BC12_USED u32 mt6375_bc12_check_timeout(struct mt6375_bc12_lifecycle *state,
++				     u64 now_ms)
++{
++	if (!state->timeout_armed || now_ms < state->deadline_ms)
++		return MT6375_BC12_ACTION_NONE;
++
++	state->role_granted = false;
++	return mt6375_bc12_cleanup_actions(state);
++}
++
++/* Clear only operations that actually succeeded; failed cleanup is retried. */
++MT6375_BC12_USED u32 mt6375_bc12_cleanup_result(struct mt6375_bc12_lifecycle *state,
++				      bool detector_disabled,
++				      bool dpdm_released)
++{
++	if (detector_disabled)
++		state->detector_enabled = false;
++	if (dpdm_released)
++		state->dpdm_owned = false;
++
++	if (!state->detector_enabled && !state->dpdm_owned) {
++		state->timeout_armed = false;
++		state->cleanup_pending = false;
++		state->deadline_ms = 0;
++		return MT6375_BC12_ACTION_NONE;
++	}
++
++	state->cleanup_pending = true;
++	return mt6375_bc12_cleanup_actions(state);
++}
+diff --git a/drivers/power/supply/mt6375-charger.c b/drivers/power/supply/mt6375-charger.c
+new file mode 100644
+index 0000000..a264889
+--- /dev/null
++++ b/drivers/power/supply/mt6375-charger.c
+@@ -0,0 +1,446 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT6375 charger controller
++ *
++ * Source detection and charging policy are intentionally left to userspace
++ * or a separate policy driver.
++ */
++
++#include <linux/bitfield.h>
++#include <linux/bits.h>
++#include <linux/linear_range.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++
++#define MT6375_REG_CHG_TOP1	0x120
++#define MT6375_REG_CHG_AICR	0x122
++#define MT6375_REG_CHG_MIVR	0x123
++#define MT6375_REG_CHG_VCHG	0x125
++#define MT6375_REG_CHG_ICHG	0x126
++#define MT6375_REG_CHG_EOC	0x128
++#define MT6375_REG_CHG_STAT	0x134
++
++enum mt6375_charger_field_id {
++	MT6375_FIELD_CHG_EN,
++	MT6375_FIELD_AICR,
++	MT6375_FIELD_MIVR,
++	MT6375_FIELD_CV,
++	MT6375_FIELD_ICHG,
++	MT6375_FIELD_TERM_EN,
++	MT6375_FIELD_IEOC,
++	MT6375_FIELD_STATUS,
++	MT6375_FIELD_MAX,
++};
++
++enum mt6375_charger_status {
++	MT6375_STATUS_SLEEP,
++	MT6375_STATUS_VBUS_READY,
++	MT6375_STATUS_TRICKLE,
++	MT6375_STATUS_PRECHARGE,
++	MT6375_STATUS_FAST_CHARGE,
++	MT6375_STATUS_EOC,
++	MT6375_STATUS_BACKGROUND,
++	MT6375_STATUS_DONE,
++	MT6375_STATUS_FAULT,
++	MT6375_STATUS_OTG = 15,
++};
++
++struct mt6375_charger_range {
++	struct linear_range range;
++	bool round_up;
++};
++
++struct mt6375_charger_field {
++	const struct reg_field field;
++	const struct mt6375_charger_range *range;
++};
++
++struct mt6375_charger {
++	struct regmap_field *fields[MT6375_FIELD_MAX];
++	struct power_supply *psy;
++};
++
++static const struct mt6375_charger_range mt6375_aicr_range = {
++	.range = LINEAR_RANGE(100000, 2, 127, 25000),
++};
++
++static const struct mt6375_charger_range mt6375_ichg_range = {
++	.range = LINEAR_RANGE(300000, 6, 63, 50000),
++};
++
++static const struct mt6375_charger_range mt6375_ieoc_range = {
++	.range = LINEAR_RANGE(100000, 1, 15, 50000),
++};
++
++static const struct mt6375_charger_range mt6375_mivr_range = {
++	.range = LINEAR_RANGE(3900000, 0, 95, 100000),
++	.round_up = true,
++};
++
++static const struct mt6375_charger_range mt6375_cv_range = {
++	.range = LINEAR_RANGE(3900000, 0, 81, 10000),
++};
++
++static const struct mt6375_charger_field mt6375_charger_fields[] = {
++	[MT6375_FIELD_CHG_EN] = {
++		.field = REG_FIELD(MT6375_REG_CHG_TOP1, 0, 0),
++	},
++	[MT6375_FIELD_AICR] = {
++		.field = REG_FIELD(MT6375_REG_CHG_AICR, 0, 6),
++		.range = &mt6375_aicr_range,
++	},
++	[MT6375_FIELD_MIVR] = {
++		.field = REG_FIELD(MT6375_REG_CHG_MIVR, 0, 6),
++		.range = &mt6375_mivr_range,
++	},
++	[MT6375_FIELD_CV] = {
++		.field = REG_FIELD(MT6375_REG_CHG_VCHG, 0, 6),
++		.range = &mt6375_cv_range,
++	},
++	[MT6375_FIELD_ICHG] = {
++		.field = REG_FIELD(MT6375_REG_CHG_ICHG, 0, 5),
++		.range = &mt6375_ichg_range,
++	},
++	[MT6375_FIELD_TERM_EN] = {
++		.field = REG_FIELD(MT6375_REG_CHG_EOC, 1, 1),
++	},
++	[MT6375_FIELD_IEOC] = {
++		.field = REG_FIELD(MT6375_REG_CHG_EOC, 4, 7),
++		.range = &mt6375_ieoc_range,
++	},
++	[MT6375_FIELD_STATUS] = {
++		.field = REG_FIELD(MT6375_REG_CHG_STAT, 0, 3),
++	},
++};
++
++static unsigned int
++mt6375_charger_selector_to_value(const struct mt6375_charger_range *range,
++				 unsigned int selector)
++{
++	const struct linear_range *r = &range->range;
++
++	selector = clamp(selector, r->min_sel, r->max_sel);
++
++	return r->min + (selector - r->min_sel) * r->step;
++}
++
++static unsigned int
++mt6375_charger_value_to_selector(const struct mt6375_charger_range *range,
++				 int value)
++{
++	const struct linear_range *r = &range->range;
++	unsigned int delta;
++	unsigned int selector;
++	unsigned int maximum;
++
++	maximum = linear_range_get_max_value(r);
++	if (value <= r->min)
++		return r->min_sel;
++	if (value >= maximum)
++		return r->max_sel;
++
++	delta = value - r->min;
++	selector = range->round_up ? DIV_ROUND_UP(delta, r->step) :
++				     delta / r->step;
++
++	return clamp(r->min_sel + selector, r->min_sel, r->max_sel);
++}
++
++static int mt6375_charger_field_read(struct mt6375_charger *charger,
++				     enum mt6375_charger_field_id id,
++				     unsigned int *value)
++{
++	const struct mt6375_charger_field *field = &mt6375_charger_fields[id];
++	unsigned int selector;
++	int ret;
++
++	ret = regmap_field_read(charger->fields[id], &selector);
++	if (ret)
++		return ret;
++
++	*value = field->range ?
++		mt6375_charger_selector_to_value(field->range, selector) :
++		selector;
++
++	return 0;
++}
++
++static int mt6375_charger_field_write(struct mt6375_charger *charger,
++				      enum mt6375_charger_field_id id,
++				      int value)
++{
++	const struct mt6375_charger_field *field = &mt6375_charger_fields[id];
++	unsigned int selector;
++
++	selector = field->range ?
++		mt6375_charger_value_to_selector(field->range, value) : !!value;
++
++	return regmap_field_write(charger->fields[id], selector);
++}
++
++static int mt6375_charger_get_status(struct mt6375_charger *charger,
++				     union power_supply_propval *value)
++{
++	unsigned int enabled;
++	unsigned int status;
++	int ret;
++
++	ret = mt6375_charger_field_read(charger, MT6375_FIELD_CHG_EN,
++					&enabled);
++	if (ret)
++		return ret;
++
++	ret = mt6375_charger_field_read(charger, MT6375_FIELD_STATUS, &status);
++	if (ret)
++		return ret;
++
++	switch (status) {
++	case MT6375_STATUS_OTG:
++		value->intval = POWER_SUPPLY_STATUS_DISCHARGING;
++		break;
++	case MT6375_STATUS_VBUS_READY:
++	case MT6375_STATUS_TRICKLE:
++	case MT6375_STATUS_PRECHARGE:
++	case MT6375_STATUS_FAST_CHARGE:
++	case MT6375_STATUS_EOC:
++	case MT6375_STATUS_BACKGROUND:
++		value->intval = enabled ? POWER_SUPPLY_STATUS_CHARGING :
++					   POWER_SUPPLY_STATUS_NOT_CHARGING;
++		break;
++	case MT6375_STATUS_DONE:
++		value->intval = POWER_SUPPLY_STATUS_FULL;
++		break;
++	case MT6375_STATUS_SLEEP:
++	case MT6375_STATUS_FAULT:
++		value->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		break;
++	default:
++		value->intval = POWER_SUPPLY_STATUS_UNKNOWN;
++		break;
++	}
++
++	return 0;
++}
++
++static int mt6375_charger_get_term_current(struct mt6375_charger *charger,
++					   union power_supply_propval *value)
++{
++	unsigned int enabled;
++	unsigned int term_ua;
++	int ret;
++
++	ret = mt6375_charger_field_read(charger, MT6375_FIELD_TERM_EN,
++					&enabled);
++	if (ret)
++		return ret;
++	if (!enabled) {
++		value->intval = 0;
++		return 0;
++	}
++
++	ret = mt6375_charger_field_read(charger, MT6375_FIELD_IEOC, &term_ua);
++	if (!ret)
++		value->intval = term_ua;
++
++	return ret;
++}
++
++static int mt6375_charger_set_term_current(struct mt6375_charger *charger,
++					   int term_ua)
++{
++	int ret;
++
++	if (term_ua <= 0)
++		return mt6375_charger_field_write(charger,
++						 MT6375_FIELD_TERM_EN, 0);
++
++	ret = mt6375_charger_field_write(charger, MT6375_FIELD_IEOC,
++					 term_ua);
++	if (ret)
++		return ret;
++
++	return mt6375_charger_field_write(charger, MT6375_FIELD_TERM_EN, 1);
++}
++
++static enum power_supply_property mt6375_charger_properties[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++	POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
++};
++
++static int mt6375_charger_get_property(struct power_supply *psy,
++				       enum power_supply_property property,
++				       union power_supply_propval *value)
++{
++	struct mt6375_charger *charger = power_supply_get_drvdata(psy);
++	unsigned int enabled;
++	unsigned int raw;
++	int ret;
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_STATUS:
++		return mt6375_charger_get_status(charger, value);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		ret = mt6375_charger_field_read(charger, MT6375_FIELD_CHG_EN,
++						&enabled);
++		if (ret)
++			return ret;
++		value->intval = enabled ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++					  POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++		return 0;
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		ret = mt6375_charger_field_read(charger, MT6375_FIELD_AICR, &raw);
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		ret = mt6375_charger_field_read(charger, MT6375_FIELD_ICHG, &raw);
++		break;
++	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT:
++		ret = mt6375_charger_field_read(charger, MT6375_FIELD_MIVR, &raw);
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		ret = mt6375_charger_field_read(charger, MT6375_FIELD_CV, &raw);
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
++		return mt6375_charger_get_term_current(charger, value);
++	default:
++		return -EINVAL;
++	}
++
++	if (!ret)
++		value->intval = raw;
++
++	return ret;
++}
++
++static int mt6375_charger_set_property(struct power_supply *psy,
++				       enum power_supply_property property,
++				       const union power_supply_propval *value)
++{
++	struct mt6375_charger *charger = power_supply_get_drvdata(psy);
++	enum mt6375_charger_field_id id;
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		switch (value->intval) {
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++			return mt6375_charger_field_write(charger,
++							  MT6375_FIELD_CHG_EN, 1);
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++			return mt6375_charger_field_write(charger,
++							  MT6375_FIELD_CHG_EN, 0);
++		default:
++			return -EINVAL;
++		}
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++		id = MT6375_FIELD_AICR;
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		id = MT6375_FIELD_ICHG;
++		break;
++	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT:
++		id = MT6375_FIELD_MIVR;
++		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		id = MT6375_FIELD_CV;
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
++		return mt6375_charger_set_term_current(charger, value->intval);
++	default:
++		return -EINVAL;
++	}
++
++	return mt6375_charger_field_write(charger, id, value->intval);
++}
++
++static int mt6375_charger_property_is_writeable(struct power_supply *psy,
++						enum power_supply_property property)
++{
++	switch (property) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++	case POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT:
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++	case POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT:
++		return 1;
++	default:
++		return 0;
++	}
++}
++
++static const struct power_supply_desc mt6375_charger_desc = {
++	.name = "mt6375-charger",
++	.type = POWER_SUPPLY_TYPE_USB,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
++	.properties = mt6375_charger_properties,
++	.num_properties = ARRAY_SIZE(mt6375_charger_properties),
++	.get_property = mt6375_charger_get_property,
++	.set_property = mt6375_charger_set_property,
++	.property_is_writeable = mt6375_charger_property_is_writeable,
++};
++
++static int mt6375_charger_probe(struct platform_device *pdev)
++{
++	struct power_supply_config config = {};
++	struct mt6375_charger *charger;
++	struct regmap *regmap;
++	unsigned int i;
++
++	regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!regmap)
++		return dev_err_probe(&pdev->dev, -ENODEV,
++				     "parent regmap is unavailable\n");
++
++	charger = devm_kzalloc(&pdev->dev, sizeof(*charger), GFP_KERNEL);
++	if (!charger)
++		return -ENOMEM;
++
++	for (i = 0; i < MT6375_FIELD_MAX; i++) {
++		charger->fields[i] =
++			devm_regmap_field_alloc(&pdev->dev, regmap,
++						mt6375_charger_fields[i].field);
++		if (IS_ERR(charger->fields[i]))
++			return dev_err_probe(&pdev->dev,
++					     PTR_ERR(charger->fields[i]),
++					     "failed to allocate field %u\n", i);
++	}
++
++	config.drv_data = charger;
++	config.fwnode = dev_fwnode(&pdev->dev);
++	charger->psy = devm_power_supply_register(&pdev->dev,
++						  &mt6375_charger_desc,
++						  &config);
++	if (IS_ERR(charger->psy))
++		return dev_err_probe(&pdev->dev, PTR_ERR(charger->psy),
++				     "failed to register power supply\n");
++
++	platform_set_drvdata(pdev, charger);
++	return 0;
++}
++
++static const struct of_device_id mt6375_charger_of_match[] = {
++	{ .compatible = "mediatek,mt6375-charger" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_charger_of_match);
++
++static struct platform_driver mt6375_charger_driver = {
++	.probe = mt6375_charger_probe,
++	.driver = {
++		.name = "mt6375-charger",
++		.of_match_table = mt6375_charger_of_match,
++	},
++};
++module_platform_driver(mt6375_charger_driver);
++
++MODULE_AUTHOR("xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>");
++MODULE_DESCRIPTION("MediaTek MT6375 charger controller");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/power/supply/mt6375-gauge-monitor.c b/drivers/power/supply/mt6375-gauge-monitor.c
+new file mode 100644
+index 0000000..22847b5
+--- /dev/null
++++ b/drivers/power/supply/mt6375-gauge-monitor.c
+@@ -0,0 +1,386 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Read-only MT6375 battery gauge telemetry for Nothing Tetris.
++ */
++
++#include <linux/iio/consumer.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm.h>
++#include <linux/power_supply.h>
++#include <linux/regmap.h>
++
++#include "adc-battery-helper.h"
++
++#define MT6375_FGADC_CON2		0x26f
++#define MT6375_FG_LATCHDATA_ST		BIT(7)
++#define MT6375_FGADC_CON3		0x270
++#define MT6375_FG_SW_CLEAR		BIT(3)
++#define MT6375_FG_SW_READ_PRE		BIT(0)
++#define MT6375_FGADC_CAR_CON0		0x278
++#define MT6375_FGADC_CUR_CON0		0x2e7
++
++#define MT6375_FG_CURRENT_NA_LSB	610352
++#define MT6375_FG_CHARGE_NAH_LSB	85
++#define MT6375_NTC_PULLUP_OHM		24000
++#define MT6375_NTC_VREF_MIN_MV		1700
++#define MT6375_NTC_VREF_MAX_MV		2000
++
++struct mt6375_ntc_point {
++	int temperature_c;
++	int resistance_ohm;
++};
++
++static const struct mt6375_ntc_point mt6375_tetris_ntc[] = {
++	{ -40, 195652 }, { -35, 148171 }, { -30, 113347 },
++	{ -25, 87559 }, { -20, 68237 }, { -15, 53650 },
++	{ -10, 42506 }, { -5, 33892 }, { 0, 27219 },
++	{ 5, 22021 }, { 10, 17926 }, { 15, 14674 },
++	{ 20, 12081 }, { 25, 10000 }, { 30, 8315 },
++	{ 35, 6948 }, { 40, 5834 }, { 45, 4917 },
++	{ 50, 4161 }, { 55, 3535 }, { 60, 3014 },
++	{ 65, 2586 }, { 70, 2227 }, { 75, 1924 },
++};
++
++struct mt6375_gauge_monitor {
++	struct adc_battery_helper helper;
++	struct regmap *regmap;
++	struct iio_channel *battery_voltage;
++	struct iio_channel *battery_temperature;
++	struct iio_channel *reference_voltage;
++	struct power_supply *psy;
++	struct mutex latch_lock; /* Serialize hardware latch sequences. */
++};
++
++static int mt6375_gauge_release(struct mt6375_gauge_monitor *monitor)
++{
++	unsigned int value;
++	int poll_ret;
++	int ret;
++
++	ret = regmap_update_bits(monitor->regmap, MT6375_FGADC_CON3,
++				 MT6375_FG_SW_CLEAR | MT6375_FG_SW_READ_PRE,
++				 MT6375_FG_SW_CLEAR);
++	if (ret)
++		return ret;
++
++	usleep_range(100, 150);
++
++	poll_ret = regmap_read_poll_timeout(monitor->regmap, MT6375_FGADC_CON2,
++					    value,
++					    !(value & MT6375_FG_LATCHDATA_ST),
++					    50, 200);
++
++	ret = regmap_update_bits(monitor->regmap, MT6375_FGADC_CON3,
++				 MT6375_FG_SW_CLEAR, 0);
++	return poll_ret ? poll_ret : ret;
++}
++
++static int mt6375_gauge_latch(struct mt6375_gauge_monitor *monitor)
++{
++	unsigned int value;
++	int ret;
++
++	ret = regmap_read(monitor->regmap, MT6375_FGADC_CON3, &value);
++	if (ret)
++		return ret;
++	if (value & (MT6375_FG_SW_CLEAR | MT6375_FG_SW_READ_PRE))
++		return -EBUSY;
++
++	ret = regmap_update_bits(monitor->regmap, MT6375_FGADC_CON3,
++				 MT6375_FG_SW_CLEAR | MT6375_FG_SW_READ_PRE,
++				 MT6375_FG_SW_READ_PRE);
++	if (ret)
++		return ret;
++
++	usleep_range(100, 150);
++
++	ret = regmap_read_poll_timeout(monitor->regmap, MT6375_FGADC_CON2,
++				       value, value & MT6375_FG_LATCHDATA_ST,
++				       50, 200);
++	if (ret)
++		mt6375_gauge_release(monitor);
++
++	return ret;
++}
++
++static int mt6375_gauge_read_latched(struct mt6375_gauge_monitor *monitor,
++				     unsigned int reg, void *value,
++				     size_t value_len)
++{
++	int release_ret;
++	int ret;
++
++	mutex_lock(&monitor->latch_lock);
++
++	ret = mt6375_gauge_latch(monitor);
++	if (ret)
++		goto unlock;
++
++	ret = regmap_raw_read(monitor->regmap, reg, value, value_len);
++	release_ret = mt6375_gauge_release(monitor);
++	if (!ret)
++		ret = release_ret;
++
++unlock:
++	mutex_unlock(&monitor->latch_lock);
++	return ret;
++}
++
++static int mt6375_gauge_current_ua(struct mt6375_gauge_monitor *monitor,
++				   int *current_ua)
++{
++	s64 current_raw;
++	__le16 raw_le;
++	u16 raw;
++	int ret;
++	const unsigned int reg = MT6375_FGADC_CUR_CON0;
++
++	ret = mt6375_gauge_read_latched(monitor, reg, &raw_le, sizeof(raw_le));
++	if (ret)
++		return ret;
++
++	raw = le16_to_cpu(raw_le);
++	if (raw & BIT(15))
++		current_raw = -(s64)(U16_MAX - raw);
++	else
++		current_raw = raw;
++
++	current_raw *= MT6375_FG_CURRENT_NA_LSB;
++	*current_ua = div_s64(current_raw, 1000);
++
++	return 0;
++}
++
++static int mt6375_gauge_charge_uah(struct mt6375_gauge_monitor *monitor,
++				   int *charge_uah)
++{
++	s64 charge_raw;
++	__le32 raw_le;
++	u32 raw;
++	int ret;
++	const unsigned int reg = MT6375_FGADC_CAR_CON0;
++
++	ret = mt6375_gauge_read_latched(monitor, reg, &raw_le, sizeof(raw_le));
++	if (ret)
++		return ret;
++
++	raw = le32_to_cpu(raw_le);
++	if (raw & BIT(31))
++		charge_raw = -(s64)(S32_MAX - (raw & S32_MAX));
++	else
++		charge_raw = raw;
++
++	charge_raw *= MT6375_FG_CHARGE_NAH_LSB;
++	*charge_uah = div_s64(charge_raw, 1000);
++
++	return 0;
++}
++
++static int mt6375_gauge_voltage_uv(struct mt6375_gauge_monitor *monitor,
++				   int *voltage_uv)
++{
++	int voltage_mv;
++	int ret;
++
++	ret = iio_read_channel_processed(monitor->battery_voltage, &voltage_mv);
++	if (ret)
++		return ret;
++	if (voltage_mv < 2500 || voltage_mv > 5500)
++		return -ERANGE;
++
++	*voltage_uv = voltage_mv * 1000;
++	return 0;
++}
++
++static int mt6375_ntc_temperature(int resistance_ohm, int *temperature)
++{
++	int i;
++
++	if (resistance_ohm > mt6375_tetris_ntc[0].resistance_ohm ||
++	    resistance_ohm < mt6375_tetris_ntc[ARRAY_SIZE(mt6375_tetris_ntc) - 1].resistance_ohm)
++		return -ERANGE;
++
++	for (i = 1; i < ARRAY_SIZE(mt6375_tetris_ntc); i++) {
++		const struct mt6375_ntc_point *cold = &mt6375_tetris_ntc[i - 1];
++		const struct mt6375_ntc_point *warm = &mt6375_tetris_ntc[i];
++		s64 offset;
++
++		if (resistance_ohm < warm->resistance_ohm)
++			continue;
++
++		offset = (s64)(cold->resistance_ohm - resistance_ohm) *
++			 (warm->temperature_c - cold->temperature_c) * 10;
++		*temperature = cold->temperature_c * 10 +
++			div_s64(offset, cold->resistance_ohm - warm->resistance_ohm);
++		return 0;
++	}
++
++	return -ERANGE;
++}
++
++static int mt6375_gauge_temperature(struct mt6375_gauge_monitor *monitor,
++				    int *temperature)
++{
++	s64 resistance_ohm;
++	int baton_mv;
++	int vref_mv;
++	int ret;
++
++	ret = iio_read_channel_processed(monitor->reference_voltage, &vref_mv);
++	if (ret)
++		return ret;
++	if (vref_mv < MT6375_NTC_VREF_MIN_MV ||
++	    vref_mv > MT6375_NTC_VREF_MAX_MV)
++		return -ERANGE;
++
++	ret = iio_read_channel_processed(monitor->battery_temperature,
++					 &baton_mv);
++	if (ret)
++		return ret;
++	if (baton_mv <= 0 || baton_mv >= vref_mv)
++		return -ERANGE;
++
++	resistance_ohm = div_s64((s64)MT6375_NTC_PULLUP_OHM * baton_mv,
++				 vref_mv - baton_mv);
++	if (resistance_ohm > INT_MAX)
++		return -ERANGE;
++
++	return mt6375_ntc_temperature(resistance_ohm, temperature);
++}
++
++static enum power_supply_property mt6375_gauge_properties[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_SCOPE,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_OCV,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_CHARGE_COUNTER,
++};
++
++static int mt6375_gauge_get_voltage_and_current_now(struct power_supply *psy,
++						     int *voltage_uv,
++						     int *current_ua)
++{
++	struct mt6375_gauge_monitor *monitor = power_supply_get_drvdata(psy);
++	int ret;
++
++	ret = mt6375_gauge_voltage_uv(monitor, voltage_uv);
++	if (ret)
++		return ret;
++
++	return mt6375_gauge_current_ua(monitor, current_ua);
++}
++
++static int mt6375_gauge_get_property(struct power_supply *psy,
++				     enum power_supply_property property,
++				     union power_supply_propval *value)
++{
++	struct mt6375_gauge_monitor *monitor = power_supply_get_drvdata(psy);
++
++	switch (property) {
++	case POWER_SUPPLY_PROP_STATUS:
++	case POWER_SUPPLY_PROP_SCOPE:
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
++	case POWER_SUPPLY_PROP_CURRENT_NOW:
++	case POWER_SUPPLY_PROP_CAPACITY:
++	case POWER_SUPPLY_PROP_PRESENT:
++		return adc_battery_helper_get_property(psy, property, value);
++	case POWER_SUPPLY_PROP_TEMP:
++		return mt6375_gauge_temperature(monitor, &value->intval);
++	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
++		return mt6375_gauge_charge_uah(monitor, &value->intval);
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct power_supply_desc mt6375_gauge_desc = {
++	.name = "mt6375-gauge",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = mt6375_gauge_properties,
++	.num_properties = ARRAY_SIZE(mt6375_gauge_properties),
++	.get_property = mt6375_gauge_get_property,
++	.external_power_changed = adc_battery_helper_external_power_changed,
++};
++
++static int mt6375_gauge_probe(struct platform_device *pdev)
++{
++	struct power_supply_config config = {};
++	struct mt6375_gauge_monitor *monitor;
++
++	monitor = devm_kzalloc(&pdev->dev, sizeof(*monitor), GFP_KERNEL);
++	if (!monitor)
++		return -ENOMEM;
++
++	monitor->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!monitor->regmap)
++		return dev_err_probe(&pdev->dev, -ENODEV,
++				     "failed to get parent regmap\n");
++
++	monitor->battery_voltage =
++		devm_iio_channel_get(&pdev->dev, "battery-voltage");
++	if (IS_ERR(monitor->battery_voltage))
++		return dev_err_probe(&pdev->dev, PTR_ERR(monitor->battery_voltage),
++				     "failed to get battery voltage channel\n");
++
++	monitor->battery_temperature =
++		devm_iio_channel_get(&pdev->dev, "battery-temperature");
++	if (IS_ERR(monitor->battery_temperature))
++		return dev_err_probe(&pdev->dev,
++				     PTR_ERR(monitor->battery_temperature),
++				     "failed to get battery temperature channel\n");
++
++	monitor->reference_voltage =
++		devm_iio_channel_get(&pdev->dev, "reference-voltage");
++	if (IS_ERR(monitor->reference_voltage))
++		return dev_err_probe(&pdev->dev,
++				     PTR_ERR(monitor->reference_voltage),
++				     "failed to get reference voltage channel\n");
++
++	mutex_init(&monitor->latch_lock);
++	config.drv_data = monitor;
++	config.fwnode = dev_fwnode(&pdev->dev);
++
++	monitor->psy = devm_power_supply_register(&pdev->dev,
++						  &mt6375_gauge_desc,
++						  &config);
++	if (IS_ERR(monitor->psy))
++		return dev_err_probe(&pdev->dev, PTR_ERR(monitor->psy),
++				     "failed to register gauge\n");
++
++	platform_set_drvdata(pdev, monitor);
++	return adc_battery_helper_init(&monitor->helper, monitor->psy,
++				       mt6375_gauge_get_voltage_and_current_now,
++				       NULL);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(mt6375_gauge_pm_ops,
++				adc_battery_helper_suspend,
++				adc_battery_helper_resume);
++
++static const struct of_device_id mt6375_gauge_of_match[] = {
++	{ .compatible = "nothing,tetris-mt6375-gauge-monitor" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_gauge_of_match);
++
++static struct platform_driver mt6375_gauge_driver = {
++	.probe = mt6375_gauge_probe,
++	.driver = {
++		.name = "mt6375-gauge-monitor",
++		.of_match_table = mt6375_gauge_of_match,
++		.pm = pm_sleep_ptr(&mt6375_gauge_pm_ops),
++	},
++};
++module_platform_driver(mt6375_gauge_driver);
++
++MODULE_DESCRIPTION("Nothing Tetris MT6375 read-only battery gauge monitor");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/power/supply/nothing-tetris-charging-policy.c
+new file mode 100644
+index 0000000..3a56051
+--- /dev/null
++++ b/drivers/power/supply/nothing-tetris-charging-policy.c
+@@ -0,0 +1,474 @@
++// SPDX-License-Identifier: GPL-2.0-only
++
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/jiffies.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++#define TETRIS_POLICY_POLL_INTERVAL	(10 * HZ)
++
++#define TETRIS_POLICY_USB_FALLBACK_UA	500000
++#define TETRIS_POLICY_TYPEC_MIN_UA	1500000
++#define TETRIS_POLICY_INPUT_MAX_UA	2000000
++#define TETRIS_POLICY_BATTERY_MAX_UA	2050000
++#define TETRIS_POLICY_MIVR_UV		4400000
++#define TETRIS_POLICY_COOL_CV_UV	4480000
++#define TETRIS_POLICY_SOURCE_MAX_UV	21000000
++
++/* POWER_SUPPLY_PROP_TEMP uses tenths of a degree Celsius. */
++#define TETRIS_POLICY_COLD_STOP		0
++#define TETRIS_POLICY_COLD_RECOVER	60
++#define TETRIS_POLICY_COOL_MAX		100
++#define TETRIS_POLICY_HOT_RECOVER	420
++#define TETRIS_POLICY_HOT_STOP		450
++
++enum tetris_policy_zone {
++	TETRIS_POLICY_COLD,
++	TETRIS_POLICY_COOL,
++	TETRIS_POLICY_NORMAL,
++	TETRIS_POLICY_HOT,
++};
++
++struct tetris_charging_policy {
++	struct device *dev;
++	struct power_supply *gauge;
++	struct power_supply *charger;
++	struct power_supply *source;
++	struct delayed_work work;
++	struct notifier_block source_nb;
++	struct mutex lock; /* Serialize policy updates with suspend and teardown. */
++	enum tetris_policy_zone zone;
++	int normal_cv_uv;
++	bool notifier_registered;
++	bool zone_valid;
++	bool suspended;
++};
++
++static int tetris_policy_set(struct tetris_charging_policy *policy,
++			     enum power_supply_property property, int value)
++{
++	union power_supply_propval val = { .intval = value };
++
++	return power_supply_set_property(policy->charger, property, &val);
++}
++
++static int tetris_policy_inhibit(struct tetris_charging_policy *policy)
++{
++	return tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++				 POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
++}
++
++static int tetris_policy_property_matches(struct tetris_charging_policy *policy,
++					  enum power_supply_property property,
++					  int expected)
++{
++	union power_supply_propval val;
++	int ret;
++
++	ret = power_supply_get_property(policy->charger, property, &val);
++	if (ret)
++		return ret;
++
++	return val.intval == expected ? 0 : -ERANGE;
++}
++
++static bool tetris_policy_needs_programming(struct tetris_charging_policy *policy,
++					    int input_current_ua,
++					    int charge_current_ua, int cv_uv,
++					    int charge_behaviour)
++{
++	if (tetris_policy_property_matches(policy,
++					   POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++					   input_current_ua))
++		return true;
++	if (tetris_policy_property_matches(policy,
++					   POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++					   charge_current_ua))
++		return true;
++	if (tetris_policy_property_matches(policy,
++					   POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT,
++					   TETRIS_POLICY_MIVR_UV))
++		return true;
++	if (tetris_policy_property_matches(policy,
++					   POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++					   cv_uv))
++		return true;
++	if (tetris_policy_property_matches(policy,
++					   POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, 0))
++		return true;
++
++	return tetris_policy_property_matches(policy,
++					      POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++					      charge_behaviour);
++}
++
++static int tetris_policy_program(struct tetris_charging_policy *policy,
++				 int input_current_ua, int charge_current_ua,
++				 int cv_uv, int charge_behaviour)
++{
++	int ret;
++
++	ret = tetris_policy_inhibit(policy);
++	if (ret)
++		return ret;
++
++	ret = tetris_policy_set(policy, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++				input_current_ua);
++	if (ret)
++		return ret;
++
++	ret = tetris_policy_set(policy,
++				POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++				charge_current_ua);
++	if (ret)
++		return ret;
++
++	ret = tetris_policy_set(policy, POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT,
++				TETRIS_POLICY_MIVR_UV);
++	if (ret)
++		return ret;
++
++	ret = tetris_policy_set(policy,
++				POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE, cv_uv);
++	if (ret)
++		return ret;
++
++	ret = tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, 0);
++	if (ret)
++		return ret;
++
++	return tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++				 charge_behaviour);
++}
++
++static bool tetris_policy_source_limit(struct tetris_charging_policy *policy,
++				       int *current_ua)
++{
++	union power_supply_propval val;
++	enum power_supply_usb_type usb_type;
++	int source_current_ua;
++	int source_voltage_uv;
++	int ret;
++
++	*current_ua = TETRIS_POLICY_USB_FALLBACK_UA;
++
++	ret = power_supply_get_property(policy->source,
++					POWER_SUPPLY_PROP_ONLINE, &val);
++	if (ret || val.intval <= 0)
++		return false;
++
++	ret = power_supply_get_property(policy->source,
++					POWER_SUPPLY_PROP_USB_TYPE, &val);
++	if (ret)
++		return true;
++	usb_type = val.intval;
++
++	ret = power_supply_get_property(policy->source,
++					POWER_SUPPLY_PROP_CURRENT_MAX, &val);
++	if (ret || val.intval <= TETRIS_POLICY_USB_FALLBACK_UA)
++		return true;
++	source_current_ua = val.intval;
++
++	ret = power_supply_get_property(policy->source,
++					POWER_SUPPLY_PROP_VOLTAGE_MAX, &val);
++	if (ret || val.intval <= 0 || val.intval > TETRIS_POLICY_SOURCE_MAX_UV)
++		return true;
++	source_voltage_uv = val.intval;
++
++	switch (usb_type) {
++	case POWER_SUPPLY_USB_TYPE_C:
++		if (source_current_ua < TETRIS_POLICY_TYPEC_MIN_UA)
++			return true;
++		break;
++	case POWER_SUPPLY_USB_TYPE_PD:
++	case POWER_SUPPLY_USB_TYPE_PD_PPS:
++		break;
++	default:
++		return true;
++	}
++
++	if (source_voltage_uv > 0)
++		*current_ua = min_t(int, source_current_ua, TETRIS_POLICY_INPUT_MAX_UA);
++
++	return true;
++}
++
++static enum tetris_policy_zone
++tetris_policy_next_zone(struct tetris_charging_policy *policy, int temp)
++{
++	if (!policy->zone_valid) {
++		if (temp < TETRIS_POLICY_COLD_STOP)
++			return TETRIS_POLICY_COLD;
++		if (temp >= TETRIS_POLICY_HOT_STOP)
++			return TETRIS_POLICY_HOT;
++		if (temp <= TETRIS_POLICY_COOL_MAX)
++			return TETRIS_POLICY_COOL;
++		return TETRIS_POLICY_NORMAL;
++	}
++
++	switch (policy->zone) {
++	case TETRIS_POLICY_COLD:
++		if (temp < TETRIS_POLICY_COLD_RECOVER)
++			return TETRIS_POLICY_COLD;
++		break;
++	case TETRIS_POLICY_HOT:
++		if (temp > TETRIS_POLICY_HOT_RECOVER)
++			return TETRIS_POLICY_HOT;
++		break;
++	case TETRIS_POLICY_COOL:
++	case TETRIS_POLICY_NORMAL:
++		break;
++	}
++
++	if (temp < TETRIS_POLICY_COLD_STOP)
++		return TETRIS_POLICY_COLD;
++	if (temp >= TETRIS_POLICY_HOT_STOP)
++		return TETRIS_POLICY_HOT;
++	if (temp <= TETRIS_POLICY_COOL_MAX)
++		return TETRIS_POLICY_COOL;
++	return TETRIS_POLICY_NORMAL;
++}
++
++static int tetris_policy_evaluate(struct tetris_charging_policy *policy)
++{
++	union power_supply_propval val;
++	enum tetris_policy_zone zone;
++	int charge_behaviour;
++	int current_ua;
++	int cv_uv;
++	int ret;
++	bool online;
++
++	online = tetris_policy_source_limit(policy, &current_ua);
++	charge_behaviour = online ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++				      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++
++	ret = power_supply_get_property(policy->gauge, POWER_SUPPLY_PROP_TEMP,
++					&val);
++	if (ret) {
++		dev_warn_ratelimited(policy->dev,
++				     "battery temperature unavailable: %d\n", ret);
++		return tetris_policy_program(policy, current_ua, current_ua,
++					     policy->normal_cv_uv,
++					     POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
++	}
++
++	zone = tetris_policy_next_zone(policy, val.intval);
++	policy->zone = zone;
++	policy->zone_valid = true;
++
++	cv_uv = zone == TETRIS_POLICY_COOL ? TETRIS_POLICY_COOL_CV_UV :
++						 policy->normal_cv_uv;
++	if (zone == TETRIS_POLICY_COLD || zone == TETRIS_POLICY_HOT)
++		charge_behaviour = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++
++	if (!tetris_policy_needs_programming(policy, current_ua, current_ua,
++					     cv_uv, charge_behaviour))
++		return 0;
++
++	ret = tetris_policy_program(policy, current_ua, current_ua, cv_uv,
++				    charge_behaviour);
++	if (ret) {
++		tetris_policy_inhibit(policy);
++		dev_warn_ratelimited(policy->dev,
++				     "failed to apply charging policy: %d\n", ret);
++	}
++
++	return ret;
++}
++
++static int tetris_policy_source_notifier(struct notifier_block *nb,
++					 unsigned long event, void *data)
++{
++	struct tetris_charging_policy *policy =
++		container_of(nb, struct tetris_charging_policy, source_nb);
++
++	if (event != PSY_EVENT_PROP_CHANGED || data != policy->source)
++		return NOTIFY_DONE;
++
++	mod_delayed_work(system_power_efficient_wq, &policy->work, 0);
++
++	return NOTIFY_OK;
++}
++
++static void tetris_policy_work(struct work_struct *work)
++{
++	struct tetris_charging_policy *policy =
++		container_of(to_delayed_work(work),
++			     struct tetris_charging_policy, work);
++
++	mutex_lock(&policy->lock);
++	if (!policy->suspended) {
++		tetris_policy_evaluate(policy);
++		mod_delayed_work(system_power_efficient_wq, &policy->work,
++				 TETRIS_POLICY_POLL_INTERVAL);
++	}
++	mutex_unlock(&policy->lock);
++}
++
++static void tetris_policy_stop(void *data)
++{
++	struct tetris_charging_policy *policy = data;
++
++	if (policy->notifier_registered)
++		power_supply_unreg_notifier(&policy->source_nb);
++	policy->notifier_registered = false;
++	cancel_delayed_work_sync(&policy->work);
++	mutex_lock(&policy->lock);
++	tetris_policy_inhibit(policy);
++	mutex_unlock(&policy->lock);
++}
++
++static int tetris_policy_probe(struct platform_device *pdev)
++{
++	struct power_supply_battery_info *info;
++	struct tetris_charging_policy *policy;
++	int ret;
++
++	policy = devm_kzalloc(&pdev->dev, sizeof(*policy), GFP_KERNEL);
++	if (!policy)
++		return -ENOMEM;
++
++	policy->dev = &pdev->dev;
++	policy->gauge = devm_power_supply_get_by_reference(&pdev->dev,
++							   "battery-supply");
++	if (IS_ERR(policy->gauge))
++		return dev_err_probe(&pdev->dev, PTR_ERR(policy->gauge),
++				     "failed to get battery gauge\n");
++	if (!policy->gauge)
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "battery gauge is not registered\n");
++
++	policy->charger = devm_power_supply_get_by_reference(&pdev->dev,
++							     "charger-supply");
++	if (IS_ERR(policy->charger))
++		return dev_err_probe(&pdev->dev, PTR_ERR(policy->charger),
++				     "failed to get charger\n");
++	if (!policy->charger)
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "charger is not registered\n");
++
++	policy->source = devm_power_supply_get_by_reference(&pdev->dev,
++							    "source-supply");
++	if (IS_ERR(policy->source))
++		return dev_err_probe(&pdev->dev, PTR_ERR(policy->source),
++				     "failed to get Type-C source\n");
++	if (!policy->source)
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "Type-C source is not registered\n");
++
++	ret = power_supply_get_battery_info(policy->gauge, &info);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret,
++				     "failed to read battery information\n");
++
++	if (info->constant_charge_current_max_ua != TETRIS_POLICY_BATTERY_MAX_UA ||
++	    info->constant_charge_voltage_max_uv != 4490000) {
++		ret = -EINVAL;
++		dev_err(&pdev->dev, "unsafe battery limits: ICHG=%d CV=%d\n",
++			info->constant_charge_current_max_ua,
++			info->constant_charge_voltage_max_uv);
++	} else {
++		policy->normal_cv_uv = info->constant_charge_voltage_max_uv;
++		ret = 0;
++	}
++	power_supply_put_battery_info(policy->gauge, info);
++	if (ret)
++		return ret;
++
++	mutex_init(&policy->lock);
++	INIT_DELAYED_WORK(&policy->work, tetris_policy_work);
++	policy->source_nb.notifier_call = tetris_policy_source_notifier;
++	platform_set_drvdata(pdev, policy);
++
++	ret = tetris_policy_inhibit(policy);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret,
++				     "failed to inhibit charging at probe\n");
++
++	ret = power_supply_reg_notifier(&policy->source_nb);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret,
++				     "failed to register source notifier\n");
++	policy->notifier_registered = true;
++
++	ret = devm_add_action_or_reset(&pdev->dev, tetris_policy_stop, policy);
++	if (ret)
++		return ret;
++
++	mutex_lock(&policy->lock);
++	ret = tetris_policy_evaluate(policy);
++	mutex_unlock(&policy->lock);
++	if (ret)
++		dev_warn(&pdev->dev,
++			 "charging remains inhibited; policy will retry: %d\n", ret);
++
++	mod_delayed_work(system_power_efficient_wq, &policy->work,
++			 TETRIS_POLICY_POLL_INTERVAL);
++	return 0;
++}
++
++static int tetris_policy_suspend(struct device *dev)
++{
++	struct tetris_charging_policy *policy = dev_get_drvdata(dev);
++	int ret;
++
++	mutex_lock(&policy->lock);
++	policy->suspended = true;
++	mutex_unlock(&policy->lock);
++	cancel_delayed_work_sync(&policy->work);
++
++	mutex_lock(&policy->lock);
++	ret = tetris_policy_inhibit(policy);
++	mutex_unlock(&policy->lock);
++	return ret;
++}
++
++static int tetris_policy_resume(struct device *dev)
++{
++	struct tetris_charging_policy *policy = dev_get_drvdata(dev);
++	int ret;
++
++	mutex_lock(&policy->lock);
++	policy->suspended = false;
++	ret = tetris_policy_evaluate(policy);
++	mutex_unlock(&policy->lock);
++
++	mod_delayed_work(system_power_efficient_wq, &policy->work,
++			 TETRIS_POLICY_POLL_INTERVAL);
++	if (ret)
++		dev_warn_ratelimited(policy->dev,
++				     "charging remains inhibited after resume: %d\n",
++				     ret);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(tetris_policy_pm_ops,
++				tetris_policy_suspend, tetris_policy_resume);
++
++static const struct of_device_id tetris_policy_of_match[] = {
++	{ .compatible = "nothing,tetris-charging-policy" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, tetris_policy_of_match);
++
++static struct platform_driver tetris_policy_driver = {
++	.probe = tetris_policy_probe,
++	.driver = {
++		.name = "nothing-tetris-charging-policy",
++		.of_match_table = tetris_policy_of_match,
++		.pm = pm_sleep_ptr(&tetris_policy_pm_ops),
++	},
++};
++module_platform_driver(tetris_policy_driver);
++
++MODULE_AUTHOR("xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>");
++MODULE_DESCRIPTION("Nothing Tetris conservative charging policy");
++MODULE_LICENSE("GPL");
+diff --git a/tools/testing/selftests/power_supply/mt6375-bc12-lifecycle-test.c b/tools/testing/selftests/power_supply/mt6375-bc12-lifecycle-test.c
+new file mode 100644
+index 0000000..ecd12ba
+--- /dev/null
++++ b/tools/testing/selftests/power_supply/mt6375-bc12-lifecycle-test.c
+@@ -0,0 +1,146 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <assert.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <string.h>
++
++#define MT6375_BC12_HOST_TEST
++#include "../../../../drivers/power/supply/mt6375-bc12-lifecycle.c"
++
++static void mark_started(struct mt6375_bc12_lifecycle *state, u64 now_ms)
++{
++	u32 actions;
++
++	actions = mt6375_bc12_reconcile(state, true,
++					  MT6375_BC12_ROLE_DEVICE);
++	assert(actions == MT6375_BC12_ACTION_REQUEST_ROLE);
++	actions = mt6375_bc12_role_result(state, true,
++					   MT6375_BC12_ROLE_DEVICE);
++	assert(actions == (MT6375_BC12_ACTION_CLAIM_DPDM |
++			   MT6375_BC12_ACTION_ENABLE_DETECTOR |
++			   MT6375_BC12_ACTION_ARM_TIMEOUT));
++	actions = mt6375_bc12_start_result(state, now_ms, true, true);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++}
++
++static void test_timeout_releases_dpdm(void)
++{
++	struct mt6375_bc12_lifecycle state = {};
++	u32 actions;
++
++	mark_started(&state, 1000);
++	assert(mt6375_bc12_check_timeout(&state, 2499) ==
++	       MT6375_BC12_ACTION_NONE);
++	actions = mt6375_bc12_check_timeout(&state, 2500);
++	assert(actions == (MT6375_BC12_ACTION_DISABLE_DETECTOR |
++			   MT6375_BC12_ACTION_RELEASE_DPDM |
++			   MT6375_BC12_ACTION_CANCEL_TIMEOUT));
++	actions = mt6375_bc12_cleanup_result(&state, true, true);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++	assert(!state.dpdm_owned);
++	assert(!state.detector_enabled);
++	assert(!state.timeout_armed);
++}
++
++static void test_cleanup_failures_remain_retryable(void)
++{
++	struct mt6375_bc12_lifecycle state = {
++		.attached = true,
++		.role_granted = true,
++	};
++	u32 actions;
++
++	actions = mt6375_bc12_start_result(&state, 0, true, false);
++	assert(actions == MT6375_BC12_ACTION_RELEASE_DPDM);
++	assert(state.cleanup_pending);
++	actions = mt6375_bc12_cleanup_result(&state, false, false);
++	assert(actions == MT6375_BC12_ACTION_RELEASE_DPDM);
++	assert(state.dpdm_owned);
++	actions = mt6375_bc12_cleanup_result(&state, false, true);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++	assert(!state.cleanup_pending);
++
++	memset(&state, 0, sizeof(state));
++	mark_started(&state, 0);
++	actions = mt6375_bc12_complete(&state);
++	assert(actions & MT6375_BC12_ACTION_DISABLE_DETECTOR);
++	assert(actions & MT6375_BC12_ACTION_RELEASE_DPDM);
++	actions = mt6375_bc12_cleanup_result(&state, false, true);
++	assert(actions == (MT6375_BC12_ACTION_DISABLE_DETECTOR |
++			   MT6375_BC12_ACTION_CANCEL_TIMEOUT));
++	assert(state.detector_enabled);
++	assert(!state.dpdm_owned);
++	actions = mt6375_bc12_cleanup_result(&state, true, false);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++}
++
++static void test_role_swap_uses_role_neutral_release(void)
++{
++	struct mt6375_bc12_lifecycle state = {};
++	u32 actions;
++
++	mark_started(&state, 0);
++	actions = mt6375_bc12_reconcile(&state, true,
++					  MT6375_BC12_ROLE_HOST);
++	assert(actions == (MT6375_BC12_ACTION_DISABLE_DETECTOR |
++			   MT6375_BC12_ACTION_RELEASE_DPDM |
++			   MT6375_BC12_ACTION_CANCEL_TIMEOUT));
++	assert(!state.role_granted);
++	assert(state.cleanup_pending);
++}
++
++static void test_initial_and_current_state_reconciliation(void)
++{
++	struct mt6375_bc12_lifecycle state = {};
++	u32 actions;
++
++	/* A cable present at probe is handled without waiting for an IRQ edge. */
++	actions = mt6375_bc12_reconcile(&state, true,
++					  MT6375_BC12_ROLE_DEVICE);
++	assert(actions == MT6375_BC12_ACTION_REQUEST_ROLE);
++	assert(state.attached);
++
++	/* No detector transition occurs until the current role is granted. */
++	assert(!state.dpdm_owned);
++	assert(!state.detector_enabled);
++	actions = mt6375_bc12_role_result(&state, false,
++					   MT6375_BC12_ROLE_DEVICE);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++	assert(!state.role_granted);
++
++	/* Current power state rejects a stale attach indication. */
++	actions = mt6375_bc12_reconcile(&state, false,
++					  MT6375_BC12_ROLE_DEVICE);
++	assert(actions == MT6375_BC12_ACTION_NONE);
++	assert(!state.attached);
++
++	mark_started(&state, 10);
++	actions = mt6375_bc12_reconcile(&state, false,
++					  MT6375_BC12_ROLE_NONE);
++	assert(actions == (MT6375_BC12_ACTION_DISABLE_DETECTOR |
++			   MT6375_BC12_ACTION_RELEASE_DPDM |
++			   MT6375_BC12_ACTION_CANCEL_TIMEOUT));
++}
++
++static void test_completion_releases_dpdm(void)
++{
++	struct mt6375_bc12_lifecycle state = {};
++	u32 actions;
++
++	mark_started(&state, 50);
++	actions = mt6375_bc12_complete(&state);
++	assert(actions == (MT6375_BC12_ACTION_DISABLE_DETECTOR |
++			   MT6375_BC12_ACTION_RELEASE_DPDM |
++			   MT6375_BC12_ACTION_CANCEL_TIMEOUT));
++}
++
++int main(void)
++{
++	test_timeout_releases_dpdm();
++	test_cleanup_failures_remain_retryable();
++	test_role_swap_uses_role_neutral_release();
++	test_initial_and_current_state_reconciliation();
++	test_completion_releases_dpdm();
++	puts("MT6375 BC1.2 lifecycle tests: PASS");
++	return 0;
++}

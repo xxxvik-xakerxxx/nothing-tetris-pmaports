@@ -1,0 +1,2827 @@
+Subject: [PATCH] mt6878: consolidate Tetris pmic support
+
+Add MediaTek PMIC support, regulator registration, ADC channels and keys.
+---
+
+diff --git a/Documentation/devicetree/bindings/iio/adc/mediatek,mt6375-auxadc.yaml b/Documentation/devicetree/bindings/iio/adc/mediatek,mt6375-auxadc.yaml
+new file mode 100644
+index 0000000..e70f7af
+--- /dev/null
++++ b/Documentation/devicetree/bindings/iio/adc/mediatek,mt6375-auxadc.yaml
+@@ -0,0 +1,39 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/iio/adc/mediatek,mt6375-auxadc.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6375 battery auxiliary ADC
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  The MT6375 battery auxiliary ADC measures battery voltage, the battery
++  thermistor divider and its reference voltage. It is a child of the MT6375
++  PMIC and uses the regmap provided by the parent device.
++
++properties:
++  compatible:
++    const: mediatek,mt6375-auxadc
++
++  "#io-channel-cells":
++    const: 1
++
++required:
++  - compatible
++  - "#io-channel-cells"
++
++additionalProperties: false
++
++examples:
++  - |
++    pmic {
++        auxadc {
++            compatible = "mediatek,mt6375-auxadc";
++            #io-channel-cells = <1>;
++        };
++    };
++
++...
+diff --git a/drivers/iio/adc/Kconfig b/drivers/iio/adc/Kconfig
+index 3755a81..10f570e 100644
+--- a/drivers/iio/adc/Kconfig
++++ b/drivers/iio/adc/Kconfig
+@@ -2020,4 +2020,20 @@ config XILINX_AMS
+ 	  The driver can also be built as a module. If so, the module will be called
+ 	  xilinx-ams.
+ 
++config MT6375_ADC
++	tristate "MediaTek MT6375 ADC"
++	depends on MFD_MT6375
++	help
++	  Enable direct IIO telemetry for the MT6375 companion PMIC,
++	  including battery, system, USB voltage, current and temperature.
++
++config MT6375_AUXADC
++	tristate "MediaTek MT6375 battery auxiliary ADC"
++	depends on MFD_MT6375
++	help
++	  Enable the battery voltage, battery thermistor and reference voltage
++	  channels in the MediaTek MT6375 companion PMIC. The driver performs
++	  conversions only when a consumer requests a sample and does not reset
++	  the ADC or configure interrupts.
++
+ endmenu
+diff --git a/drivers/iio/adc/Makefile b/drivers/iio/adc/Makefile
+index 707dd70..332864c 100644
+--- a/drivers/iio/adc/Makefile
++++ b/drivers/iio/adc/Makefile
+@@ -168,6 +168,8 @@ obj-$(CONFIG_TI_TLC4541) += ti-tlc4541.o
+ obj-$(CONFIG_TI_TSC2046) += ti-tsc2046.o
+ obj-$(CONFIG_TWL4030_MADC) += twl4030-madc.o
+ obj-$(CONFIG_TWL6030_GPADC) += twl6030-gpadc.o
++obj-$(CONFIG_MT6375_ADC) += mt6375-adc.o
++obj-$(CONFIG_MT6375_AUXADC) += mt6375-auxadc.o
+ obj-$(CONFIG_VF610_ADC) += vf610_adc.o
+ obj-$(CONFIG_VIPERBOARD_ADC) += viperboard_adc.o
+ obj-$(CONFIG_XILINX_AMS) += xilinx-ams.o
+diff --git a/drivers/iio/adc/mt6375-adc.c b/drivers/iio/adc/mt6375-adc.c
+new file mode 100644
+index 0000000..3d43a7f
+--- /dev/null
++++ b/drivers/iio/adc/mt6375-adc.c
+@@ -0,0 +1,221 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MT6375 direct-mode ADC telemetry.
++ */
++
++#include <dt-bindings/iio/adc/mediatek,mt6375-adc.h>
++#include <linux/iio/iio.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
++#include <linux/regmap.h>
++
++#define MT6375_REG_ADC_MONRPTH	0x019c
++#define MT6375_REG_ADC_CFG1	0x01a4
++#define MT6375_REG_ADC_CFG3	0x01a6
++#define MT6375_REG_ADC_CHEN	0x01a7
++#define MT6375_REG_ADC_CH1RPTH	0x01aa
++
++#define MT6375_ADCEN_MASK	BIT(7)
++#define MT6375_ZCVEN_MASK	BIT(6)
++#define MT6375_ONESHOT_MASK	GENMASK(7, 4)
++#define MT6375_ONESHOT_SHIFT	4
++#define MT6375_CHANNEL_OFFSET	1
++
++struct mt6375_adc {
++	struct device *dev;
++	struct regmap *regmap;
++	struct mutex lock;
++};
++
++static int mt6375_adc_read_channel(struct mt6375_adc *adc,
++				   unsigned int channel, int *value)
++{
++	unsigned int addr = MT6375_REG_ADC_MONRPTH;
++	unsigned int regval;
++	__be16 raw;
++	int ret;
++
++	mutex_lock(&adc->lock);
++	pm_stay_awake(adc->dev);
++
++	if (channel != MT6375_ADC_FGCIC1) {
++		ret = regmap_write(adc->regmap, MT6375_REG_ADC_CFG3,
++				   channel << MT6375_ONESHOT_SHIFT);
++		if (ret)
++			goto out;
++
++		usleep_range(4400, 6600);
++	}
++
++	ret = regmap_read_poll_timeout(adc->regmap, MT6375_REG_ADC_CFG3,
++				       regval,
++				       !(regval & MT6375_ONESHOT_MASK),
++				       100, 2000);
++	if (ret && ret != -ETIMEDOUT)
++		goto out;
++
++	if (channel != MT6375_ADC_VBATMON)
++		addr = MT6375_REG_ADC_CH1RPTH +
++		       (channel - MT6375_CHANNEL_OFFSET) * 2;
++
++	ret = regmap_raw_read(adc->regmap, addr, &raw, sizeof(raw));
++	if (!ret) {
++		*value = be16_to_cpu(raw);
++		ret = IIO_VAL_INT;
++	}
++
++out:
++	pm_relax(adc->dev);
++	mutex_unlock(&adc->lock);
++	return ret;
++}
++
++static int mt6375_adc_scale(unsigned int channel, int *value, int *value2)
++{
++	switch (channel) {
++	case MT6375_ADC_VBATMON:
++	case MT6375_ADC_VSYS:
++	case MT6375_ADC_VBAT:
++	case MT6375_ADC_VREFTS:
++	case MT6375_ADC_TS:
++		*value = 1;
++		*value2 = 250000;
++		return IIO_VAL_INT_PLUS_MICRO;
++	case MT6375_ADC_CHGVIN:
++		*value = 6;
++		*value2 = 250000;
++		return IIO_VAL_INT_PLUS_MICRO;
++	case MT6375_ADC_PDVBUS:
++		*value = 25;
++		return IIO_VAL_INT;
++	case MT6375_ADC_TEMPJC:
++	case MT6375_ADC_FGCIC1:
++		*value = 1;
++		return IIO_VAL_INT;
++	default:
++		*value = 2;
++		*value2 = 500000;
++		return IIO_VAL_INT_PLUS_MICRO;
++	}
++}
++
++static int mt6375_adc_read_raw(struct iio_dev *indio_dev,
++			       const struct iio_chan_spec *channel,
++			       int *value, int *value2, long mask)
++{
++	struct mt6375_adc *adc = iio_priv(indio_dev);
++
++	switch (mask) {
++	case IIO_CHAN_INFO_RAW:
++		return mt6375_adc_read_channel(adc, channel->channel, value);
++	case IIO_CHAN_INFO_SCALE:
++		return mt6375_adc_scale(channel->channel, value, value2);
++	case IIO_CHAN_INFO_OFFSET:
++		*value = channel->channel == MT6375_ADC_TEMPJC ? -56 : 0;
++		return IIO_VAL_INT;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct iio_info mt6375_adc_info = {
++	.read_raw = mt6375_adc_read_raw,
++};
++
++static int mt6375_adc_reset(struct mt6375_adc *adc)
++{
++	__be16 channels = 0;
++	int ret;
++
++	ret = regmap_update_bits(adc->regmap, MT6375_REG_ADC_CFG1,
++				 MT6375_ADCEN_MASK | MT6375_ZCVEN_MASK,
++				 MT6375_ADCEN_MASK);
++	if (ret)
++		return ret;
++
++	return regmap_raw_write(adc->regmap, MT6375_REG_ADC_CHEN,
++				&channels, sizeof(channels));
++}
++
++#define MT6375_CHANNEL(_name, _type) {				\
++	.type = _type,							\
++	.channel = MT6375_ADC_##_name,					\
++	.datasheet_name = #_name,					\
++	.indexed = 1,							\
++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |		\
++			      BIT(IIO_CHAN_INFO_SCALE) |		\
++			      BIT(IIO_CHAN_INFO_OFFSET),			\
++}
++
++static const struct iio_chan_spec mt6375_adc_channels[] = {
++	MT6375_CHANNEL(VBATMON, IIO_VOLTAGE),
++	MT6375_CHANNEL(CHGVIN, IIO_VOLTAGE),
++	MT6375_CHANNEL(USBDP, IIO_VOLTAGE),
++	MT6375_CHANNEL(VSYS, IIO_VOLTAGE),
++	MT6375_CHANNEL(VBAT, IIO_VOLTAGE),
++	MT6375_CHANNEL(IBUS, IIO_CURRENT),
++	MT6375_CHANNEL(IBAT, IIO_CURRENT),
++	MT6375_CHANNEL(USBDM, IIO_VOLTAGE),
++	MT6375_CHANNEL(TEMPJC, IIO_TEMP),
++	MT6375_CHANNEL(VREFTS, IIO_VOLTAGE),
++	MT6375_CHANNEL(TS, IIO_VOLTAGE),
++	MT6375_CHANNEL(PDVBUS, IIO_VOLTAGE),
++	MT6375_CHANNEL(CC1, IIO_VOLTAGE),
++	MT6375_CHANNEL(CC2, IIO_VOLTAGE),
++	MT6375_CHANNEL(SBU1, IIO_VOLTAGE),
++	MT6375_CHANNEL(SBU2, IIO_VOLTAGE),
++	MT6375_CHANNEL(FGCIC1, IIO_CURRENT),
++};
++
++static int mt6375_adc_probe(struct platform_device *pdev)
++{
++	struct mt6375_adc *adc;
++	struct iio_dev *indio_dev;
++	int ret;
++
++	indio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*adc));
++	if (!indio_dev)
++		return -ENOMEM;
++
++	adc = iio_priv(indio_dev);
++	adc->dev = &pdev->dev;
++	adc->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!adc->regmap)
++		return -ENODEV;
++
++	mutex_init(&adc->lock);
++	device_init_wakeup(&pdev->dev, true);
++
++	ret = mt6375_adc_reset(adc);
++	if (ret)
++		return ret;
++
++	indio_dev->name = "mt6375-adc";
++	indio_dev->info = &mt6375_adc_info;
++	indio_dev->modes = INDIO_DIRECT_MODE;
++	indio_dev->channels = mt6375_adc_channels;
++	indio_dev->num_channels = ARRAY_SIZE(mt6375_adc_channels);
++
++	return devm_iio_device_register(&pdev->dev, indio_dev);
++}
++
++static const struct of_device_id mt6375_adc_of_match[] = {
++	{ .compatible = "mediatek,mt6375-adc" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_adc_of_match);
++
++static struct platform_driver mt6375_adc_driver = {
++	.probe = mt6375_adc_probe,
++	.driver = {
++		.name = "mt6375-adc",
++		.of_match_table = mt6375_adc_of_match,
++	},
++};
++module_platform_driver(mt6375_adc_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6375 direct ADC telemetry");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/iio/adc/mt6375-auxadc.c b/drivers/iio/adc/mt6375-auxadc.c
+new file mode 100644
+index 0000000..2c8c742
+--- /dev/null
++++ b/drivers/iio/adc/mt6375-auxadc.c
+@@ -0,0 +1,186 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Read-only battery telemetry ADC for the MediaTek MT6375.
++ */
++
++#include <dt-bindings/iio/adc/mediatek,mt6375-auxadc.h>
++
++#include <linux/iio/iio.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#define MT6375_AUXADC_OUT_BATON		0x408
++#define MT6375_AUXADC_OUT_VREF		0x40a
++#define MT6375_AUXADC_OUT_BATSNS		0x410
++#define MT6375_AUXADC_RQST0		0x438
++
++#define MT6375_AUXADC_RQST_BATSNS	BIT(0)
++#define MT6375_AUXADC_RQST_BATON		BIT(3)
++#define MT6375_AUXADC_RQST_VREF		BIT(4)
++#define MT6375_AUXADC_READY		BIT(7)
++
++struct mt6375_auxadc {
++	struct regmap *regmap;
++	struct mutex lock; /* Serialize conversion requests. */
++};
++
++struct mt6375_auxadc_channel {
++	unsigned int request;
++	unsigned int output;
++	unsigned int realbits;
++	unsigned int full_scale_mv;
++};
++
++static const struct mt6375_auxadc_channel mt6375_auxadc_channels[] = {
++	[MT6375_AUXADC_BATSNS] = {
++		.request = MT6375_AUXADC_RQST_BATSNS,
++		.output = MT6375_AUXADC_OUT_BATSNS,
++		.realbits = 15,
++		.full_scale_mv = 7360,
++	},
++	[MT6375_AUXADC_BATON] = {
++		.request = MT6375_AUXADC_RQST_BATON,
++		.output = MT6375_AUXADC_OUT_BATON,
++		.realbits = 12,
++		.full_scale_mv = 2760,
++	},
++	[MT6375_AUXADC_VREF] = {
++		.request = MT6375_AUXADC_RQST_VREF,
++		.output = MT6375_AUXADC_OUT_VREF,
++		.realbits = 12,
++		.full_scale_mv = 2760,
++	},
++};
++
++static int mt6375_auxadc_read_channel(struct mt6375_auxadc *adc,
++				      unsigned int channel, int *value)
++{
++	const struct mt6375_auxadc_channel *spec;
++	unsigned int ready;
++	__le16 raw;
++	int ret;
++
++	if (channel >= ARRAY_SIZE(mt6375_auxadc_channels))
++		return -EINVAL;
++
++	spec = &mt6375_auxadc_channels[channel];
++
++	guard(mutex)(&adc->lock);
++
++	ret = regmap_write(adc->regmap, MT6375_AUXADC_RQST0,
++			   spec->request);
++	if (ret)
++		return ret;
++
++	usleep_range(1000, 1200);
++
++	ret = regmap_read_poll_timeout(adc->regmap, spec->output + 1,
++				       ready, ready & MT6375_AUXADC_READY,
++				       500, 11000);
++	if (ret)
++		return ret;
++
++	ret = regmap_raw_read(adc->regmap, spec->output, &raw, sizeof(raw));
++	if (ret)
++		return ret;
++
++	*value = le16_to_cpu(raw) & GENMASK(spec->realbits - 1, 0);
++
++	return IIO_VAL_INT;
++}
++
++static int mt6375_auxadc_read_raw(struct iio_dev *indio_dev,
++				  const struct iio_chan_spec *channel,
++				  int *value, int *value2, long mask)
++{
++	struct mt6375_auxadc *adc = iio_priv(indio_dev);
++	const struct mt6375_auxadc_channel *spec;
++
++	if (channel->channel >= ARRAY_SIZE(mt6375_auxadc_channels))
++		return -EINVAL;
++
++	spec = &mt6375_auxadc_channels[channel->channel];
++
++	switch (mask) {
++	case IIO_CHAN_INFO_RAW:
++		return mt6375_auxadc_read_channel(adc, channel->channel, value);
++	case IIO_CHAN_INFO_SCALE:
++		*value = spec->full_scale_mv;
++		*value2 = BIT(spec->realbits);
++		return IIO_VAL_FRACTIONAL;
++	default:
++		return -EINVAL;
++	}
++}
++
++#define MT6375_AUXADC_CHANNEL(_index, _name, _bits) { \
++	.type = IIO_VOLTAGE, \
++	.indexed = 1, \
++	.channel = _index, \
++	.datasheet_name = _name, \
++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | \
++			      BIT(IIO_CHAN_INFO_SCALE), \
++	.scan_type = { \
++		.sign = 'u', \
++		.realbits = _bits, \
++		.storagebits = 16, \
++		.endianness = IIO_LE, \
++	}, \
++}
++
++static const struct iio_chan_spec mt6375_auxadc_iio_channels[] = {
++	MT6375_AUXADC_CHANNEL(MT6375_AUXADC_BATSNS, "batsns", 15),
++	MT6375_AUXADC_CHANNEL(MT6375_AUXADC_BATON, "baton", 12),
++	MT6375_AUXADC_CHANNEL(MT6375_AUXADC_VREF, "vref", 12),
++};
++
++static const struct iio_info mt6375_auxadc_info = {
++	.read_raw = mt6375_auxadc_read_raw,
++};
++
++static int mt6375_auxadc_probe(struct platform_device *pdev)
++{
++	struct mt6375_auxadc *adc;
++	struct iio_dev *indio_dev;
++
++	indio_dev = devm_iio_device_alloc(&pdev->dev, sizeof(*adc));
++	if (!indio_dev)
++		return -ENOMEM;
++
++	adc = iio_priv(indio_dev);
++	adc->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!adc->regmap)
++		return dev_err_probe(&pdev->dev, -ENODEV,
++				     "failed to get parent regmap\n");
++
++	mutex_init(&adc->lock);
++
++	indio_dev->name = "mt6375-auxadc";
++	indio_dev->info = &mt6375_auxadc_info;
++	indio_dev->modes = INDIO_DIRECT_MODE;
++	indio_dev->channels = mt6375_auxadc_iio_channels;
++	indio_dev->num_channels = ARRAY_SIZE(mt6375_auxadc_iio_channels);
++
++	return devm_iio_device_register(&pdev->dev, indio_dev);
++}
++
++static const struct of_device_id mt6375_auxadc_of_match[] = {
++	{ .compatible = "mediatek,mt6375-auxadc" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_auxadc_of_match);
++
++static struct platform_driver mt6375_auxadc_driver = {
++	.probe = mt6375_auxadc_probe,
++	.driver = {
++		.name = "mt6375-auxadc",
++		.of_match_table = mt6375_auxadc_of_match,
++	},
++};
++module_platform_driver(mt6375_auxadc_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6375 battery auxiliary ADC");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/input/keyboard/mtk-pmic-keys.c b/drivers/input/keyboard/mtk-pmic-keys.c
+index c78d9f6..3d49160 100644
+--- a/drivers/input/keyboard/mtk-pmic-keys.c
++++ b/drivers/input/keyboard/mtk-pmic-keys.c
+@@ -13,6 +13,7 @@
+ #include <linux/mfd/mt6357/registers.h>
+ #include <linux/mfd/mt6358/registers.h>
+ #include <linux/mfd/mt6359/registers.h>
++#include <linux/mfd/mt6363/registers.h>
+ #include <linux/mfd/mt6397/core.h>
+ #include <linux/mfd/mt6397/registers.h>
+ #include <linux/module.h>
+@@ -56,6 +57,7 @@ struct mtk_pmic_regs {
+ 	u32 pmic_rst_reg;
+ 	u32 rst_lprst_mask; /* Long-press reset timeout bitmask */
+ 	bool key_release_irq;
++	bool preserve_long_press_config;
+ };
+ 
+ static const struct mtk_pmic_regs mt6397_regs = {
+@@ -134,6 +136,17 @@ static const struct mtk_pmic_regs mt6359_regs = {
+ 	.key_release_irq = true,
+ };
+ 
++static const struct mtk_pmic_regs mt6363_regs = {
++	.keys_regs[MTK_PMIC_PWRKEY_INDEX] =
++		MTK_PMIC_KEYS_REGS(MT6363_TOPSTATUS, 0x1,
++				   MT6363_PSC_TOP_INT_CON0, 0x0, 0),
++	.keys_regs[MTK_PMIC_HOMEKEY_INDEX] =
++		MTK_PMIC_KEYS_REGS(MT6363_TOPSTATUS, 0x3,
++				   MT6363_PSC_TOP_INT_CON0, 0x1, 0),
++	.key_release_irq = true,
++	.preserve_long_press_config = true,
++};
++
+ struct mtk_pmic_keys_info {
+ 	struct mtk_pmic_keys *keys;
+ 	const struct mtk_pmic_keys_regs *regs;
+@@ -164,6 +177,9 @@ static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
+ 	u32 value, mask;
+ 	int error;
+ 
++	if (regs->preserve_long_press_config)
++		return;
++
+ 	kregs_home = &regs->keys_regs[MTK_PMIC_HOMEKEY_INDEX];
+ 	kregs_pwr = &regs->keys_regs[MTK_PMIC_PWRKEY_INDEX];
+ 
+@@ -202,16 +218,29 @@ static void mtk_pmic_keys_lp_reset_setup(struct mtk_pmic_keys *keys,
+ 	regmap_update_bits(keys->regmap, regs->pmic_rst_reg, mask, value);
+ }
+ 
++static irqreturn_t mtk_pmic_keys_release_irq_handler_thread(int irq,
++							    void *data)
++{
++	struct mtk_pmic_keys_info *info = data;
++
++	input_report_key(info->keys->input_dev, info->keycode, 0);
++	input_sync(info->keys->input_dev);
++
++	return IRQ_HANDLED;
++}
++
+ static irqreturn_t mtk_pmic_keys_irq_handler_thread(int irq, void *data)
+ {
+ 	struct mtk_pmic_keys_info *info = data;
+ 	u32 key_deb, pressed;
+ 
+-	regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb);
+-
+-	key_deb &= info->regs->deb_mask;
+-
+-	pressed = !key_deb;
++	if (info->irq_r > 0) {
++		pressed = 1;
++	} else {
++		regmap_read(info->keys->regmap, info->regs->deb_reg, &key_deb);
++		key_deb &= info->regs->deb_mask;
++		pressed = !key_deb;
++	}
+ 
+ 	input_report_key(info->keys->input_dev, info->keycode, pressed);
+ 	input_sync(info->keys->input_dev);
+@@ -247,7 +276,7 @@ static int mtk_pmic_key_setup(struct mtk_pmic_keys *keys,
+ 
+ 	if (info->irq_r > 0) {
+ 		ret = devm_request_threaded_irq(keys->dev, info->irq_r, NULL,
+-						mtk_pmic_keys_irq_handler_thread,
++						mtk_pmic_keys_release_irq_handler_thread,
+ 						IRQF_ONESHOT | IRQF_TRIGGER_HIGH,
+ 						"mtk-pmic-keys", info);
+ 		if (ret) {
+@@ -316,6 +345,9 @@ static const struct of_device_id of_mtk_pmic_keys_match_tbl[] = {
+ 	}, {
+ 		.compatible = "mediatek,mt6359-keys",
+ 		.data = &mt6359_regs,
++	}, {
++		.compatible = "mediatek,mt6363-keys",
++		.data = &mt6363_regs,
+ 	}, {
+ 		/* sentinel */
+ 	}
+@@ -326,7 +358,7 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ {
+ 	int error, index = 0;
+ 	unsigned int keycount;
+-	struct mt6397_chip *pmic_chip = dev_get_drvdata(pdev->dev.parent);
++	struct mt6397_chip *pmic_chip;
+ 	struct device_node *node = pdev->dev.of_node;
+ 	static const char *const irqnames[] = { "powerkey", "homekey" };
+ 	static const char *const irqnames_r[] = { "powerkey_r", "homekey_r" };
+@@ -341,7 +373,14 @@ static int mtk_pmic_keys_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 
+ 	keys->dev = &pdev->dev;
+-	keys->regmap = pmic_chip->regmap;
++	keys->regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	if (!keys->regmap) {
++		pmic_chip = dev_get_drvdata(pdev->dev.parent);
++		if (!pmic_chip || !pmic_chip->regmap)
++			return dev_err_probe(keys->dev, -ENODEV,
++					     "failed to get parent regmap\n");
++		keys->regmap = pmic_chip->regmap;
++	}
+ 	mtk_pmic_regs = of_id->data;
+ 
+ 	keys->input_dev = input_dev = devm_input_allocate_device(keys->dev);
+diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
+index 763ce6a..c2e1e1f 100644
+--- a/drivers/mfd/Kconfig
++++ b/drivers/mfd/Kconfig
+@@ -662,6 +662,37 @@ config MFD_HI6421_SPMI
+ 	  menus in order to enable them.
+ 	  We communicate with the Hi6421v600 via a SPMI bus.
+ 
++config MFD_MT6363
++	tristate "MediaTek MT6363 SPMI PMIC"
++	depends on OF
++	depends on SPMI
++	select MFD_CORE
++	select REGMAP_SPMI
++	select IRQ_DOMAIN
++	help
++	  Enable the MediaTek MT6363 SPMI PMIC core and its nested
++	  interrupt controller. The initial implementation exposes only
++	  the PMIC power and volume-up keys.
++
++config MFD_MT6369
++	tristate "MediaTek MT6369 SPMI PMIC"
++	depends on OF
++	depends on SPMI
++	select MFD_CORE
++	select REGMAP_SPMI
++	help
++	  Enable support for the MediaTek MT6369 PMIC core on SPMI.
++	  This core exposes sub-devices such as regulators.
++
++config MFD_MT6375
++	tristate "MediaTek MT6375 PMIC"
++	depends on OF && I2C
++	select REGMAP
++	help
++	  Enable the core regmap for the MediaTek MT6375 companion PMIC.
++	  The initial implementation exposes read-only telemetry children
++	  and does not enable charger or Type-C control.
++
+ config MFD_HI655X_PMIC
+ 	tristate "HiSilicon Hi655X series PMU/Codec IC"
+ 	depends on ARCH_HISI || COMPILE_TEST
+diff --git a/drivers/mfd/Makefile b/drivers/mfd/Makefile
+index dd4bb7e..d32830c 100644
+--- a/drivers/mfd/Makefile
++++ b/drivers/mfd/Makefile
+@@ -186,6 +186,9 @@ obj-$(CONFIG_MFD_MAX8998)	+= max8998.o max8998-irq.o
+ obj-$(CONFIG_MFD_MP2629)	+= mp2629.o
+ 
+ obj-$(CONFIG_MFD_MT6360)	+= mt6360-core.o
++obj-$(CONFIG_MFD_MT6363)	+= mt6363-spmi.o
++obj-$(CONFIG_MFD_MT6369)	+= mt6369-spmi.o
++obj-$(CONFIG_MFD_MT6375)	+= mt6375.o
+ obj-$(CONFIG_MFD_MT6370)	+= mt6370.o
+ mt6397-objs			:= mt6397-core.o mt6397-irq.o mt6358-irq.o
+ obj-$(CONFIG_MFD_MT6397)	+= mt6397.o
+diff --git a/drivers/mfd/mt6363-spmi.c b/drivers/mfd/mt6363-spmi.c
+new file mode 100644
+index 0000000..b0ad136
+--- /dev/null
++++ b/drivers/mfd/mt6363-spmi.c
+@@ -0,0 +1,269 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Minimal MT6363 SPMI PMIC core for the Nothing Tetris bring-up.
++ * Only the PMIC key interrupt group is exposed initially.
++ */
++
++#include <linux/bitops.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/irqdomain.h>
++#include <linux/mfd/core.h>
++#include <linux/mfd/mt6363/registers.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of_irq.h>
++#include <linux/regmap.h>
++#include <linux/spmi.h>
++
++#define MT6363_SWCID				0x000b
++#define MT6363_IRQ_COUNT			108
++#define MT6363_IRQ_PWRKEY			48
++#define MT6363_IRQ_HOMEKEY			49
++#define MT6363_IRQ_PWRKEY_R			51
++#define MT6363_IRQ_HOMEKEY_R			52
++#define MT6363_PSC_IRQ_COUNT			12
++#define MT6363_IRQ_REG_WIDTH			8
++#define MT6363_IRQ_ENABLE_STRIDE		3
++#define MT6363_PSC_TOP_BIT			2
++
++struct mt6363 {
++	struct device *dev;
++	struct regmap *regmap;
++	struct irq_domain *domain;
++	bool enabled[MT6363_PSC_IRQ_COUNT];
++	bool cached[MT6363_PSC_IRQ_COUNT];
++	struct mutex irq_lock;
++};
++
++static const struct resource mt6363_key_resources[] = {
++	DEFINE_RES_IRQ_NAMED(MT6363_IRQ_PWRKEY, "powerkey"),
++	DEFINE_RES_IRQ_NAMED(MT6363_IRQ_HOMEKEY, "homekey"),
++	DEFINE_RES_IRQ_NAMED(MT6363_IRQ_PWRKEY_R, "powerkey_r"),
++	DEFINE_RES_IRQ_NAMED(MT6363_IRQ_HOMEKEY_R, "homekey_r"),
++};
++
++static const struct mfd_cell mt6363_cells[] = {
++	{
++		.name = "mtk-pmic-keys",
++		.of_compatible = "mediatek,mt6363-keys",
++		.resources = mt6363_key_resources,
++		.num_resources = ARRAY_SIZE(mt6363_key_resources),
++	},
++	{
++		.name = "mt6363-consys",
++		.of_compatible = "mediatek,mt6363-consys",
++	},
++	{
++		.name = "mt6363-tetris-regulator",
++		.of_compatible = "mediatek,mt6363-tetris-regulator",
++	},
++};
++
++static void mt6363_irq_enable(struct irq_data *data)
++{
++	struct mt6363 *pmic = irq_data_get_irq_chip_data(data);
++	unsigned int offset = irqd_to_hwirq(data) - MT6363_IRQ_PWRKEY;
++
++	if (offset < ARRAY_SIZE(pmic->enabled))
++		pmic->enabled[offset] = true;
++}
++
++static void mt6363_irq_disable(struct irq_data *data)
++{
++	struct mt6363 *pmic = irq_data_get_irq_chip_data(data);
++	unsigned int offset = irqd_to_hwirq(data) - MT6363_IRQ_PWRKEY;
++
++	if (offset < ARRAY_SIZE(pmic->enabled))
++		pmic->enabled[offset] = false;
++}
++
++static void mt6363_irq_bus_lock(struct irq_data *data)
++{
++	struct mt6363 *pmic = irq_data_get_irq_chip_data(data);
++
++	mutex_lock(&pmic->irq_lock);
++}
++
++static void mt6363_irq_bus_sync_unlock(struct irq_data *data)
++{
++	struct mt6363 *pmic = irq_data_get_irq_chip_data(data);
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(pmic->enabled); i++) {
++		unsigned int reg;
++		unsigned int bit;
++
++		if (pmic->enabled[i] == pmic->cached[i])
++			continue;
++
++		reg = MT6363_PSC_TOP_INT_CON0 +
++		      (i / MT6363_IRQ_REG_WIDTH) * MT6363_IRQ_ENABLE_STRIDE;
++		bit = BIT(i % MT6363_IRQ_REG_WIDTH);
++		regmap_update_bits(pmic->regmap, reg, bit,
++				   pmic->enabled[i] ? bit : 0);
++		pmic->cached[i] = pmic->enabled[i];
++	}
++
++	mutex_unlock(&pmic->irq_lock);
++}
++
++static struct irq_chip mt6363_irq_chip = {
++	.name = "mt6363-pmic",
++	.flags = IRQCHIP_SKIP_SET_WAKE,
++	.irq_enable = mt6363_irq_enable,
++	.irq_disable = mt6363_irq_disable,
++	.irq_bus_lock = mt6363_irq_bus_lock,
++	.irq_bus_sync_unlock = mt6363_irq_bus_sync_unlock,
++};
++
++static int mt6363_irq_domain_map(struct irq_domain *domain,
++				 unsigned int virq, irq_hw_number_t hwirq)
++{
++	struct mt6363 *pmic = domain->host_data;
++
++	irq_set_chip_data(virq, pmic);
++	irq_set_chip_and_handler(virq, &mt6363_irq_chip, handle_level_irq);
++	irq_set_nested_thread(virq, true);
++	irq_set_noprobe(virq);
++
++	return 0;
++}
++
++static const struct irq_domain_ops mt6363_irq_domain_ops = {
++	.map = mt6363_irq_domain_map,
++	.xlate = irq_domain_xlate_twocell,
++};
++
++static irqreturn_t mt6363_irq_thread(int irq, void *data)
++{
++	struct mt6363 *pmic = data;
++	unsigned int pending;
++	unsigned int status;
++	unsigned int top;
++	unsigned int i;
++	int ret;
++
++	ret = regmap_read(pmic->regmap, MT6363_TOP_INT_STATUS1, &top);
++	if (ret)
++		return IRQ_NONE;
++
++	if (top & BIT(MT6363_PSC_TOP_BIT)) {
++		ret = regmap_read(pmic->regmap, MT6363_PSC_TOP_INT_STATUS0,
++				  &status);
++		if (ret)
++			return IRQ_NONE;
++
++		pending = status;
++		while (pending) {
++			unsigned int virq;
++
++			i = __ffs(pending);
++			virq = irq_find_mapping(pmic->domain,
++						MT6363_IRQ_PWRKEY + i);
++			if (virq)
++				handle_nested_irq(virq);
++			pending &= ~BIT(i);
++		}
++
++		regmap_write(pmic->regmap, MT6363_PSC_TOP_INT_STATUS0,
++			     status);
++	}
++
++	regmap_write(pmic->regmap, MT6363_RCS_INT_DONE, 1);
++	return IRQ_HANDLED;
++}
++
++static void mt6363_remove_irq_domain(void *data)
++{
++	irq_domain_remove(data);
++}
++
++static int mt6363_spmi_probe(struct spmi_device *sdev)
++{
++	static const struct regmap_config regmap_config = {
++		.reg_bits = 16,
++		.val_bits = 8,
++		.max_register = 0xffff,
++		.fast_io = true,
++	};
++	struct mt6363 *pmic;
++	unsigned int chip_id;
++	int irq;
++	int ret;
++
++	pmic = devm_kzalloc(&sdev->dev, sizeof(*pmic), GFP_KERNEL);
++	if (!pmic)
++		return -ENOMEM;
++
++	pmic->dev = &sdev->dev;
++	mutex_init(&pmic->irq_lock);
++
++	pmic->regmap = devm_regmap_init_spmi_ext(sdev, &regmap_config);
++	if (IS_ERR(pmic->regmap))
++		return dev_err_probe(&sdev->dev, PTR_ERR(pmic->regmap),
++				     "failed to initialize regmap\n");
++
++	ret = regmap_read(pmic->regmap, MT6363_SWCID, &chip_id);
++	if (ret || !chip_id)
++		return dev_err_probe(&sdev->dev, ret ?: -ENODEV,
++				     "failed to read chip ID\n");
++
++	pmic->domain = irq_domain_create_linear(dev_fwnode(&sdev->dev),
++						MT6363_IRQ_COUNT,
++						&mt6363_irq_domain_ops, pmic);
++	if (!pmic->domain)
++		return -ENOMEM;
++
++	ret = devm_add_action_or_reset(&sdev->dev, mt6363_remove_irq_domain,
++					pmic->domain);
++	if (ret)
++		return ret;
++
++	irq = of_irq_get(sdev->dev.of_node, 0);
++	if (irq < 0)
++		return irq;
++
++	regmap_write(pmic->regmap, MT6363_PSC_TOP_INT_CON0, 0);
++	regmap_write(pmic->regmap,
++		     MT6363_PSC_TOP_INT_CON0 + MT6363_IRQ_ENABLE_STRIDE, 0);
++	regmap_write(pmic->regmap, MT6363_PSC_TOP_INT_STATUS0, 0xff);
++	regmap_write(pmic->regmap, MT6363_PSC_TOP_INT_STATUS0 + 1, 0xff);
++	regmap_write(pmic->regmap, MT6363_RCS_INT_DONE, 1);
++
++	ret = devm_request_threaded_irq(&sdev->dev, irq, NULL,
++					mt6363_irq_thread, IRQF_ONESHOT,
++					"mt6363-pmic", pmic);
++	if (ret)
++		return ret;
++
++	dev_set_drvdata(&sdev->dev, pmic);
++	ret = devm_mfd_add_devices(&sdev->dev, PLATFORM_DEVID_AUTO,
++				   mt6363_cells, ARRAY_SIZE(mt6363_cells),
++				   NULL, 0, pmic->domain);
++	if (ret)
++		return ret;
++
++	device_init_wakeup(&sdev->dev, true);
++	dev_info(&sdev->dev, "MT6363 chip ID 0x%x, PMIC keys enabled\n",
++		 chip_id);
++	return 0;
++}
++
++static const struct of_device_id mt6363_spmi_of_match[] = {
++	{ .compatible = "mediatek,mt6363" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6363_spmi_of_match);
++
++static struct spmi_driver mt6363_spmi_driver = {
++	.driver = {
++		.name = "mt6363-spmi",
++		.of_match_table = mt6363_spmi_of_match,
++	},
++	.probe = mt6363_spmi_probe,
++};
++module_spmi_driver(mt6363_spmi_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6363 SPMI PMIC key core");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/mfd/mt6369-spmi.c b/drivers/mfd/mt6369-spmi.c
+new file mode 100644
+index 0000000..76e51db
+--- /dev/null
++++ b/drivers/mfd/mt6369-spmi.c
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-2.0
++//
++// Copyright (c) 2026
++
++#include <linux/mfd/core.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regmap.h>
++#include <linux/spmi.h>
++
++static const struct mfd_cell mt6369_devs[] = {
++	{ .name = "mt6369-regulator" },
++	{
++		.name = "mt6369-auxadc",
++		.of_compatible = "mediatek,mt6368-auxadc",
++	},
++	{
++		.name = "mt6369-efuse",
++		.of_compatible = "mediatek,mt6373-efuse",
++	},
++	{
++		.name = "mt6369-consys",
++		.of_compatible = "mediatek,mt6369-consys",
++	},
++	{
++		.name = "mt6369-sound",
++		.of_compatible = "mediatek,mt6369-sound",
++	},
++};
++
++static const struct regmap_config mt6369_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 8,
++	.max_register = 0xffff,
++};
++
++static int mt6369_spmi_probe(struct spmi_device *sdev)
++{
++	struct regmap *regmap;
++
++	regmap = devm_regmap_init_spmi_ext(sdev, &mt6369_regmap_config);
++	if (IS_ERR(regmap))
++		return dev_err_probe(&sdev->dev, PTR_ERR(regmap),
++				     "failed to initialize regmap\n");
++
++	return devm_mfd_add_devices(&sdev->dev, PLATFORM_DEVID_AUTO,
++				    mt6369_devs, ARRAY_SIZE(mt6369_devs),
++				    NULL, 0, NULL);
++}
++
++static const struct of_device_id mt6369_spmi_of_match[] = {
++	{ .compatible = "mediatek,mt6369" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6369_spmi_of_match);
++
++static struct spmi_driver mt6369_spmi_driver = {
++	.driver = {
++		.name = "mt6369-spmi",
++		.of_match_table = mt6369_spmi_of_match,
++	},
++	.probe = mt6369_spmi_probe,
++};
++module_spmi_driver(mt6369_spmi_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6369 SPMI PMIC core");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/mfd/mt6375.c b/drivers/mfd/mt6375.c
+new file mode 100644
+index 0000000..76b99b7
+--- /dev/null
++++ b/drivers/mfd/mt6375.c
+@@ -0,0 +1,391 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Minimal MT6375 multi-bank I2C regmap and interrupt controller.
++ */
++
++#include <linux/bits.h>
++#include <linux/i2c.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/irqdomain.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of_platform.h>
++#include <linux/regmap.h>
++#include <linux/slab.h>
++
++#define MT6375_SLAVEID_TCPC	0x4e
++#define MT6375_SLAVEID_PMU	0x34
++#define MT6375_SLAVEID_BM	0x1a
++#define MT6375_SLAVEID_HK1	0x4a
++#define MT6375_SLAVEID_HK2	0x64
++#define MT6375_SLAVEID_TM	0x3f
++
++#define MT6375_VID		0x70
++#define MT6375_REG_DEV_INFO	0x0100
++#define MT6375_REG_CHG_IRQ0	0x01d0
++#define MT6375_REG_PD_EVT	0x01df
++#define MT6375_REG_CHG_MSK0	0x01f0
++#define MT6375_IRQ_REGS		(MT6375_REG_PD_EVT - MT6375_REG_CHG_IRQ0 + 1)
++#define MT6375_GM30_EVT		104
++#define MT6375_REG_HK2_END	0x04ff
++#define MT6375_BANK_TCPC_RT2	0xf2
++#define MT6375_REG_RT2_START	0xf200
++#define MT6375_REG_RT2_END	0xf2ff
++
++enum mt6375_slave {
++	MT6375_SLAVE_TCPC,
++	MT6375_SLAVE_PMU,
++	MT6375_SLAVE_BM,
++	MT6375_SLAVE_HK1,
++	MT6375_SLAVE_HK2,
++	MT6375_SLAVE_TM,
++	MT6375_SLAVE_MAX,
++};
++
++struct mt6375 {
++	struct i2c_client *clients[MT6375_SLAVE_MAX];
++	struct regmap *regmap;
++	struct irq_domain *domain;
++	struct irq_chip irq_chip;
++	struct mutex irq_lock;
++	int irq;
++	u8 irq_masks[MT6375_IRQ_REGS];
++};
++
++static const u8 mt6375_slave_addr[MT6375_SLAVE_MAX] = {
++	MT6375_SLAVEID_TCPC,
++	MT6375_SLAVEID_PMU,
++	MT6375_SLAVEID_BM,
++	MT6375_SLAVEID_HK1,
++	MT6375_SLAVEID_HK2,
++	MT6375_SLAVEID_TM,
++};
++
++static struct i2c_client *mt6375_bank_client(struct mt6375 *mt6375, u8 bank)
++{
++	if (bank == MT6375_BANK_TCPC_RT2)
++		return mt6375->clients[MT6375_SLAVE_TCPC];
++	if (bank >= MT6375_SLAVE_MAX)
++		return NULL;
++	return mt6375->clients[bank];
++}
++
++static int mt6375_regmap_write(void *context, const void *data, size_t count)
++{
++	struct mt6375 *mt6375 = context;
++	const u8 *buf = data;
++	struct i2c_client *client;
++	int ret;
++
++	if (count < 3)
++		return -EINVAL;
++
++	client = mt6375_bank_client(mt6375, buf[0]);
++	if (!client)
++		return -EINVAL;
++
++	if (buf[0] == MT6375_BANK_TCPC_RT2) {
++		ret = i2c_master_send(client, buf + 1, count - 1);
++		return ret < 0 ? ret : ret == count - 1 ? 0 : -EIO;
++	}
++
++	return i2c_smbus_write_i2c_block_data(client, buf[1], count - 2,
++					       buf + 2);
++}
++
++static int mt6375_regmap_read(void *context, const void *reg_buf,
++			      size_t reg_size, void *val_buf, size_t val_size)
++{
++	struct mt6375 *mt6375 = context;
++	const u8 *reg = reg_buf;
++	struct i2c_client *client;
++	int ret;
++
++	if (reg_size != 2)
++		return -EINVAL;
++
++	client = mt6375_bank_client(mt6375, reg[0]);
++	if (!client)
++		return -EINVAL;
++
++	if (reg[0] == MT6375_BANK_TCPC_RT2) {
++		u8 addr = reg[1];
++		struct i2c_msg msgs[] = {
++			{
++				.addr = client->addr,
++				.len = sizeof(addr),
++				.buf = &addr,
++			}, {
++				.addr = client->addr,
++				.flags = I2C_M_RD,
++				.len = val_size,
++				.buf = val_buf,
++			},
++		};
++
++		ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
++		return ret < 0 ? ret : ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
++	}
++
++	ret = i2c_smbus_read_i2c_block_data(client, reg[1], val_size,
++					     val_buf);
++	return ret < 0 ? ret : ret == val_size ? 0 : -EIO;
++}
++
++static const struct regmap_bus mt6375_regmap_bus = {
++	.write = mt6375_regmap_write,
++	.read = mt6375_regmap_read,
++};
++
++static bool mt6375_accessible_reg(struct device *dev, unsigned int reg)
++{
++	return reg <= MT6375_REG_HK2_END ||
++	       (reg >= MT6375_REG_RT2_START && reg <= MT6375_REG_RT2_END);
++}
++
++static const struct regmap_config mt6375_regmap_config = {
++	.reg_bits = 16,
++	.val_bits = 8,
++	.reg_format_endian = REGMAP_ENDIAN_BIG,
++	.max_register = MT6375_REG_RT2_END,
++	.readable_reg = mt6375_accessible_reg,
++	.writeable_reg = mt6375_accessible_reg,
++};
++
++static void mt6375_irq_bus_lock(struct irq_data *data)
++{
++	struct mt6375 *mt6375 = irq_data_get_irq_chip_data(data);
++
++	mutex_lock(&mt6375->irq_lock);
++}
++
++static void mt6375_irq_bus_sync_unlock(struct irq_data *data)
++{
++	struct mt6375 *mt6375 = irq_data_get_irq_chip_data(data);
++	unsigned int idx = data->hwirq / 8;
++	int ret;
++
++	ret = regmap_write(mt6375->regmap, MT6375_REG_CHG_MSK0 + idx,
++			   mt6375->irq_masks[idx]);
++	if (ret)
++		pr_warn("mt6375: failed to sync irq mask %u: %d\n", idx, ret);
++
++	mutex_unlock(&mt6375->irq_lock);
++}
++
++static void mt6375_irq_enable(struct irq_data *data)
++{
++	struct mt6375 *mt6375 = irq_data_get_irq_chip_data(data);
++
++	mt6375->irq_masks[data->hwirq / 8] &= ~BIT(data->hwirq % 8);
++}
++
++static void mt6375_irq_disable(struct irq_data *data)
++{
++	struct mt6375 *mt6375 = irq_data_get_irq_chip_data(data);
++
++	mt6375->irq_masks[data->hwirq / 8] |= BIT(data->hwirq % 8);
++}
++
++static int mt6375_irq_map(struct irq_domain *domain, unsigned int virq,
++			  irq_hw_number_t hwirq)
++{
++	struct mt6375 *mt6375 = domain->host_data;
++
++	irq_set_chip_data(virq, mt6375);
++	if (hwirq == MT6375_GM30_EVT)
++		irq_set_chip_and_handler(virq, &mt6375->irq_chip,
++					 handle_simple_irq);
++	else {
++		irq_set_chip(virq, &mt6375->irq_chip);
++		irq_set_nested_thread(virq, true);
++	}
++	irq_set_parent(virq, mt6375->irq);
++	irq_set_noprobe(virq);
++
++	return 0;
++}
++
++static const struct irq_domain_ops mt6375_irq_domain_ops = {
++	.map = mt6375_irq_map,
++	.xlate = irq_domain_xlate_onetwocell,
++};
++
++static irqreturn_t mt6375_irq_handler(int irq, void *data)
++{
++	struct mt6375 *mt6375 = data;
++	unsigned int virq;
++
++	virq = irq_find_mapping(mt6375->domain, MT6375_GM30_EVT);
++	if (virq)
++		generic_handle_irq(virq);
++
++	return IRQ_WAKE_THREAD;
++}
++
++static irqreturn_t mt6375_irq_thread(int irq, void *data)
++{
++	struct mt6375 *mt6375 = data;
++	u8 events[MT6375_IRQ_REGS];
++	bool handled = false;
++	unsigned int i;
++	int bit;
++	int ret;
++
++	ret = regmap_bulk_read(mt6375->regmap, MT6375_REG_CHG_IRQ0, events,
++			       MT6375_IRQ_REGS);
++	if (ret)
++		return IRQ_HANDLED;
++
++	for (i = 0; i < MT6375_IRQ_REGS; i++)
++		events[i] &= ~mt6375->irq_masks[i];
++
++	ret = regmap_bulk_write(mt6375->regmap, MT6375_REG_CHG_IRQ0, events,
++				MT6375_IRQ_REGS);
++	if (ret)
++		pr_warn("mt6375: failed to ack irq status: %d\n", ret);
++
++	for (i = 0; i < MT6375_IRQ_REGS; i++) {
++		if (!events[i] || i == MT6375_GM30_EVT / 8)
++			continue;
++
++		for (bit = 0; bit < 8; bit++) {
++			unsigned int virq = irq_find_mapping(mt6375->domain,
++							     i * 8 + bit);
++
++			if (!(events[i] & BIT(bit)))
++				continue;
++
++			if (virq) {
++				handle_nested_irq(virq);
++				handled = true;
++			}
++		}
++	}
++
++	return handled ? IRQ_HANDLED : IRQ_NONE;
++}
++
++static void mt6375_irq_domain_remove(void *data)
++{
++	irq_domain_remove(data);
++}
++
++static int mt6375_add_irq_chip(struct i2c_client *client, struct mt6375 *mt6375)
++{
++	int ret;
++
++	if (client->irq <= 0)
++		return dev_err_probe(&client->dev, -EINVAL,
++				     "missing parent irq\n");
++	mt6375->irq = client->irq;
++
++	memset(mt6375->irq_masks, 0xff, sizeof(mt6375->irq_masks));
++
++	ret = regmap_bulk_write(mt6375->regmap, MT6375_REG_CHG_MSK0,
++				mt6375->irq_masks, MT6375_IRQ_REGS);
++	if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to mask interrupts\n");
++
++	ret = regmap_bulk_write(mt6375->regmap, MT6375_REG_CHG_IRQ0,
++				mt6375->irq_masks, MT6375_IRQ_REGS);
++	if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to clear interrupts\n");
++
++	mt6375->irq_chip.name = dev_name(&client->dev);
++	mt6375->irq_chip.irq_bus_lock = mt6375_irq_bus_lock;
++	mt6375->irq_chip.irq_bus_sync_unlock = mt6375_irq_bus_sync_unlock;
++	mt6375->irq_chip.irq_enable = mt6375_irq_enable;
++	mt6375->irq_chip.irq_disable = mt6375_irq_disable;
++	mt6375->irq_chip.flags = IRQCHIP_SKIP_SET_WAKE;
++
++	mt6375->domain = irq_domain_add_linear(client->dev.of_node,
++					       MT6375_IRQ_REGS * 8,
++					       &mt6375_irq_domain_ops,
++					       mt6375);
++	if (!mt6375->domain)
++		return -ENOMEM;
++
++	ret = devm_add_action_or_reset(&client->dev, mt6375_irq_domain_remove,
++				       mt6375->domain);
++	if (ret)
++		return ret;
++
++	return devm_request_threaded_irq(&client->dev, client->irq,
++					 mt6375_irq_handler,
++					 mt6375_irq_thread, IRQF_ONESHOT,
++					 dev_name(&client->dev), mt6375);
++}
++
++static int mt6375_probe(struct i2c_client *client)
++{
++	struct mt6375 *mt6375;
++	unsigned int id;
++	unsigned int i;
++	int ret;
++
++	mt6375 = devm_kzalloc(&client->dev, sizeof(*mt6375), GFP_KERNEL);
++	if (!mt6375)
++		return -ENOMEM;
++	mutex_init(&mt6375->irq_lock);
++
++	for (i = 0; i < MT6375_SLAVE_MAX; i++) {
++		if (i == MT6375_SLAVE_PMU) {
++			mt6375->clients[i] = client;
++			continue;
++		}
++
++		mt6375->clients[i] =
++			devm_i2c_new_dummy_device(&client->dev, client->adapter,
++						  mt6375_slave_addr[i]);
++		if (IS_ERR(mt6375->clients[i]))
++			return dev_err_probe(&client->dev,
++					     PTR_ERR(mt6375->clients[i]),
++					     "failed to claim bank 0x%02x\n",
++					     mt6375_slave_addr[i]);
++	}
++
++	mt6375->regmap = devm_regmap_init(&client->dev, &mt6375_regmap_bus,
++					  mt6375, &mt6375_regmap_config);
++	if (IS_ERR(mt6375->regmap))
++		return PTR_ERR(mt6375->regmap);
++
++	ret = regmap_read(mt6375->regmap, MT6375_REG_DEV_INFO, &id);
++	if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to read device ID\n");
++	if ((id & 0xf0) != MT6375_VID)
++		return dev_err_probe(&client->dev, -ENODEV,
++				     "unexpected device ID 0x%02x\n", id);
++
++	i2c_set_clientdata(client, mt6375);
++	ret = mt6375_add_irq_chip(client, mt6375);
++	if (ret)
++		return ret;
++
++	dev_info(&client->dev, "MT6375 revision %u initialized\n", id & 0x0f);
++
++	return devm_of_platform_populate(&client->dev);
++}
++
++static const struct of_device_id mt6375_of_match[] = {
++	{ .compatible = "mediatek,mt6375" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_of_match);
++
++static struct i2c_driver mt6375_driver = {
++	.probe = mt6375_probe,
++	.driver = {
++		.name = "mt6375",
++		.of_match_table = mt6375_of_match,
++	},
++};
++module_i2c_driver(mt6375_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6375 telemetry-only PMIC core");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index a54a549..62ee87e 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -984,6 +984,20 @@ config REGULATOR_MT6363
+ 	  This driver supports the control of different power rails of device
+ 	  through regulator interface.
+ 
++config REGULATOR_MT6363_TETRIS
++	tristate "MediaTek MT6363 connectivity regulators"
++	depends on MFD_MT6363
++	help
++	  Enable the VCN13 and VRFIO18 LDOs used by the MT6878
++	  connectivity subsystem. Consumers remain disabled until their
++	  device-tree nodes explicitly reference these supplies.
++
++config REGULATOR_MT6369
++	tristate "MediaTek MT6369 PMIC regulators"
++	depends on MFD_MT6369
++	help
++	  Enable support for voltage regulators on MediaTek MT6369 PMICs.
++
+ config REGULATOR_MT6370
+ 	tristate "MT6370 SubPMIC Regulator"
+ 	depends on MFD_MT6370
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+index 134eee2..5dc0331 100644
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -116,6 +116,8 @@ obj-$(CONFIG_REGULATOR_MT6358)	+= mt6358-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6359)	+= mt6359-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6360) += mt6360-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6363) += mt6363-regulator.o
++obj-$(CONFIG_REGULATOR_MT6363_TETRIS) += mt6363-tetris-regulator.o
++obj-$(CONFIG_REGULATOR_MT6369) += mt6369-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6370) += mt6370-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6380)	+= mt6380-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6397)	+= mt6397-regulator.o
+diff --git a/drivers/regulator/mt6369-regulator.c b/drivers/regulator/mt6369-regulator.c
+new file mode 100644
+index 0000000..0e8e227
+--- /dev/null
++++ b/drivers/regulator/mt6369-regulator.c
+@@ -0,0 +1,663 @@
++// SPDX-License-Identifier: GPL-2.0
++//
++// Copyright (c) 2021 MediaTek Inc.
++
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++#include <linux/regulator/machine.h>
++#include <linux/regulator/mt6369-regulator.h>
++#include <linux/regulator/of_regulator.h>
++
++#define SET_OFFSET	0x1
++#define CLR_OFFSET	0x2
++
++#define MT6369_REGULATOR_MODE_NORMAL	0
++#define MT6369_REGULATOR_MODE_FCCM	1
++#define MT6369_REGULATOR_MODE_LP	2
++#define MT6369_REGULATOR_MODE_ULP	3
++
++#define DEFAULT_DELAY_MS		10
++
++/*
++ * MT6369 regulator lock register value
++ */
++#define MT6369_BUCK_TOP_UNLOCK_VALUE	0x5543
++
++/*
++ * MT6369 regulators' information
++ *
++ * @desc: standard fields of regulator description.
++ * @lp_mode_reg: for operating NORMAL/IDLE mode register.
++ * @lp_mode_mask: MASK for operating lp_mode register.
++ * @modeset_reg: for operating AUTO/PWM mode register.
++ * @modeset_mask: MASK for operating modeset register.
++ * @modeset_reg: Calibrates output voltage register.
++ * @modeset_mask: MASK of Calibrates output voltage register.
++ */
++struct mt6369_regulator_info {
++	int irq;
++	int oc_irq_enable_delay_ms;
++	struct delayed_work oc_work;
++	struct regulator_desc desc;
++	u32 lp_mode_reg;
++	u32 lp_mode_mask;
++	u32 modeset_reg;
++	u32 modeset_mask;
++	u32 vocal_reg;
++	u32 vocal_mask;
++};
++
++#define MT6369_BUCK(_name, min, max, step, volt_ranges,		\
++		    _enable_reg, en_bit, _vsel_reg, _vsel_mask, \
++		    _lp_mode_reg, lp_bit,			\
++		    _modeset_reg, modeset_bit)			\
++[MT6369_ID_##_name] = {						\
++	.desc = {						\
++		.name = #_name,					\
++		.of_match = of_match_ptr(#_name),		\
++		.of_parse_cb = mt6369_of_parse_cb,		\
++		.regulators_node = "regulators",		\
++		.ops = &mt6369_buck_ops,			\
++		.type = REGULATOR_VOLTAGE,			\
++		.id = MT6369_ID_##_name,			\
++		.owner = THIS_MODULE,				\
++		.n_voltages = ((max) - (min)) / (step) + 1,	\
++		.linear_ranges = volt_ranges,			\
++		.n_linear_ranges = ARRAY_SIZE(volt_ranges),	\
++		.enable_reg = _enable_reg,			\
++		.enable_mask = BIT(en_bit),			\
++		.vsel_reg = _vsel_reg,				\
++		.vsel_mask = _vsel_mask,			\
++		.of_map_mode = mt6369_map_mode,			\
++	},							\
++	.lp_mode_reg = _lp_mode_reg,				\
++	.lp_mode_mask = BIT(lp_bit),				\
++	.modeset_reg = _modeset_reg,				\
++	.modeset_mask = BIT(modeset_bit),			\
++}
++
++#define MT6369_LDO_LINEAR(_name, min, max, step, volt_ranges,	\
++			  _enable_reg, en_bit, _vsel_reg,	\
++			  _vsel_mask, _lp_mode_reg, lp_bit)	\
++[MT6369_ID_##_name] = {						\
++	.desc = {						\
++		.name = #_name,					\
++		.of_match = of_match_ptr(#_name),		\
++		.of_parse_cb = mt6369_of_parse_cb,		\
++		.regulators_node = "regulators",		\
++		.ops = &mt6369_volt_range_ops,			\
++		.type = REGULATOR_VOLTAGE,			\
++		.id = MT6369_ID_##_name,			\
++		.owner = THIS_MODULE,				\
++		.n_voltages = ((max) - (min)) / (step) + 1,	\
++		.linear_ranges = volt_ranges,			\
++		.n_linear_ranges = ARRAY_SIZE(volt_ranges),	\
++		.enable_reg = _enable_reg,			\
++		.enable_mask = BIT(en_bit),			\
++		.vsel_reg = _vsel_reg,				\
++		.vsel_mask = _vsel_mask,			\
++		.of_map_mode = mt6369_map_mode,			\
++	},							\
++	.lp_mode_reg = _lp_mode_reg,				\
++	.lp_mode_mask = BIT(lp_bit),				\
++}
++
++#define MT6369_LDO(_name, _volt_table, _enable_reg, en_bit,	\
++		   _vsel_reg, _vsel_mask, _vocal_reg,		\
++		   _vocal_mask, _lp_mode_reg, lp_bit)		\
++[MT6369_ID_##_name] = {						\
++	.desc = {						\
++		.name = #_name,					\
++		.of_match = of_match_ptr(#_name),		\
++		.of_parse_cb = mt6369_of_parse_cb,		\
++		.regulators_node = "regulators",		\
++		.ops = &mt6369_volt_table_ops,			\
++		.type = REGULATOR_VOLTAGE,			\
++		.id = MT6369_ID_##_name,			\
++		.owner = THIS_MODULE,				\
++		.n_voltages = ARRAY_SIZE(_volt_table),		\
++		.volt_table = _volt_table,			\
++		.enable_reg = _enable_reg,			\
++		.enable_mask = BIT(en_bit),			\
++		.vsel_reg = _vsel_reg,				\
++		.vsel_mask = _vsel_mask,			\
++		.of_map_mode = mt6369_map_mode,			\
++	},							\
++	.vocal_reg = _vocal_reg,				\
++	.vocal_mask = _vocal_mask,				\
++	.lp_mode_reg = _lp_mode_reg,				\
++	.lp_mode_mask = BIT(lp_bit),				\
++}
++
++#define MT6369_VMCH_EINT(_eint_pol, _volt_table)		\
++[MT6369_ID_VMCH_##_eint_pol] = {				\
++	.desc = {						\
++		.name = "VMCH_"#_eint_pol,			\
++		.of_match = of_match_ptr("VMCH_"#_eint_pol),	\
++		.of_parse_cb = mt6369_of_parse_cb,		\
++		.regulators_node = "regulators",		\
++		.ops = &mt6369_vmch_eint_ops,			\
++		.type = REGULATOR_VOLTAGE,			\
++		.id = MT6369_ID_VMCH_##_eint_pol,		\
++		.owner = THIS_MODULE,				\
++		.n_voltages = ARRAY_SIZE(_volt_table),		\
++		.volt_table = _volt_table,			\
++		.enable_reg = MT6369_LDO_VMCH_EINT,		\
++		.enable_mask = MT6369_RG_LDO_VMCH_EINT_EN_MASK,	\
++		.vsel_reg = MT6369_RG_VMCH_VOSEL_ADDR,	\
++		.vsel_mask = MT6369_RG_VMCH_VOSEL_MASK,	\
++		.of_map_mode = mt6369_map_mode,			\
++	},							\
++	.vocal_reg = MT6369_RG_VMCH_VOCAL_ADDR,		\
++	.vocal_mask = MT6369_RG_VMCH_VOCAL_MASK,		\
++	.lp_mode_reg = MT6369_RG_LDO_VMCH_LP_ADDR,		\
++	.lp_mode_mask = BIT(MT6369_RG_LDO_VMCH_LP_SHIFT),	\
++}
++
++static const struct linear_range mt_volt_range0[] = {
++	REGULATOR_LINEAR_RANGE(0, 0, 191, 6250),
++};
++
++static const struct linear_range mt_volt_range1[] = {
++	REGULATOR_LINEAR_RANGE(500000, 0, 62, 50000),
++};
++
++static const struct linear_range mt_volt_range2[] = {
++	REGULATOR_LINEAR_RANGE(400000, 0, 127, 6250),
++};
++
++static const unsigned int ldo_volt_table1[] = {
++	1800000, 1900000, 2000000, 2100000, 2200000, 2300000, 2400000, 2500000,
++	2600000, 2700000, 2800000, 2900000, 3000000, 3100000, 3200000, 3300000,
++};
++
++static const unsigned int ldo_volt_table2[] = {
++	1200000, 1300000, 1500000, 1700000, 1800000, 2000000, 2500000, 2600000,
++	2700000, 2800000, 2900000, 3000000, 3100000, 3300000, 3400000, 3500000,
++};
++
++static const unsigned int ldo_volt_table3[] = {
++	600000, 700000, 800000, 900000, 1000000, 1100000, 1200000, 1300000,
++	1400000, 1500000, 1600000, 1700000, 1800000, 1900000, 2000000, 2100000,
++};
++
++static int mt6369_buck_enable(struct regulator_dev *rdev)
++{
++	return regmap_write(rdev->regmap, rdev->desc->enable_reg + SET_OFFSET,
++			    rdev->desc->enable_mask);
++}
++
++static int mt6369_buck_disable(struct regulator_dev *rdev)
++{
++	return regmap_write(rdev->regmap, rdev->desc->enable_reg + CLR_OFFSET,
++			    rdev->desc->enable_mask);
++}
++
++static inline unsigned int mt6369_map_mode(unsigned int mode)
++{
++	switch (mode) {
++	case MT6369_REGULATOR_MODE_NORMAL:
++		return REGULATOR_MODE_NORMAL;
++	case MT6369_REGULATOR_MODE_FCCM:
++		return REGULATOR_MODE_FAST;
++	case MT6369_REGULATOR_MODE_LP:
++		return REGULATOR_MODE_IDLE;
++	case MT6369_REGULATOR_MODE_ULP:
++		return REGULATOR_MODE_STANDBY;
++	default:
++		return REGULATOR_MODE_INVALID;
++	}
++}
++
++static unsigned int mt6369_regulator_get_mode(struct regulator_dev *rdev)
++{
++	struct mt6369_regulator_info *info = rdev_get_drvdata(rdev);
++	unsigned int val = 0;
++	int ret;
++
++	ret = regmap_read(rdev->regmap, info->modeset_reg, &val);
++	if (ret) {
++		dev_err(&rdev->dev, "Failed to get mt6369 mode: %d\n", ret);
++		return ret;
++	}
++
++	if (val & info->modeset_mask)
++		return REGULATOR_MODE_FAST;
++
++	ret = regmap_read(rdev->regmap, info->lp_mode_reg, &val);
++	if (ret) {
++		dev_err(&rdev->dev,
++			"Failed to get mt6369 lp mode: %d\n", ret);
++		return ret;
++	}
++
++	if (val & info->lp_mode_mask)
++		return REGULATOR_MODE_IDLE;
++	else
++		return REGULATOR_MODE_NORMAL;
++}
++
++static int mt6369_buck_unlock(struct regmap *map, bool unlock)
++{
++	u16 buf = unlock ? MT6369_BUCK_TOP_UNLOCK_VALUE : 0;
++
++	return regmap_bulk_write(map, MT6369_BUCK_TOP_KEY_PROT_LO, &buf, 2);
++}
++
++static int mt6369_regulator_set_mode(struct regulator_dev *rdev,
++				     unsigned int mode)
++{
++	struct mt6369_regulator_info *info = rdev_get_drvdata(rdev);
++	int ret = 0;
++	int curr_mode;
++
++	curr_mode = mt6369_regulator_get_mode(rdev);
++	switch (mode) {
++	case REGULATOR_MODE_FAST:
++		ret = mt6369_buck_unlock(rdev->regmap, true);
++		if (ret)
++			return ret;
++		ret = regmap_update_bits(rdev->regmap,
++					 info->modeset_reg,
++					 info->modeset_mask,
++					 info->modeset_mask);
++		ret |= mt6369_buck_unlock(rdev->regmap, false);
++		break;
++	case REGULATOR_MODE_NORMAL:
++		if (curr_mode == REGULATOR_MODE_FAST) {
++			ret = mt6369_buck_unlock(rdev->regmap, true);
++			if (ret)
++				return ret;
++			ret = regmap_update_bits(rdev->regmap,
++						 info->modeset_reg,
++						 info->modeset_mask,
++						 0);
++			ret |= mt6369_buck_unlock(rdev->regmap, false);
++		} else if (curr_mode == REGULATOR_MODE_IDLE) {
++			ret = regmap_update_bits(rdev->regmap,
++						 info->lp_mode_reg,
++						 info->lp_mode_mask,
++						 0);
++			udelay(100);
++		}
++		break;
++	case REGULATOR_MODE_IDLE:
++		ret = regmap_update_bits(rdev->regmap,
++					 info->lp_mode_reg,
++					 info->lp_mode_mask,
++					 info->lp_mode_mask);
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	if (ret) {
++		dev_err(&rdev->dev,
++			"Failed to set mt6369 mode(%d): %d\n", mode, ret);
++	}
++	return ret;
++}
++
++static int mt6369_vmch_eint_enable(struct regulator_dev *rdev)
++{
++	unsigned int val;
++	int ret;
++
++	if (rdev->desc->id == MT6369_ID_VMCH_EINT_HIGH)
++		val = MT6369_RG_LDO_VMCH_EINT_POL_MASK;
++	else
++		val = 0;
++	ret = regmap_update_bits(rdev->regmap, MT6369_LDO_VMCH_EINT,
++				 MT6369_RG_LDO_VMCH_EINT_POL_MASK, val);
++	if (ret)
++		return ret;
++
++	ret = regmap_update_bits(rdev->regmap, MT6369_RG_LDO_VMCH_EN_ADDR,
++				 BIT(MT6369_RG_LDO_VMCH_EN_SHIFT),
++				 BIT(MT6369_RG_LDO_VMCH_EN_SHIFT));
++	if (ret)
++		return ret;
++
++	ret = regmap_update_bits(rdev->regmap, rdev->desc->enable_reg,
++				 rdev->desc->enable_mask, rdev->desc->enable_mask);
++	return ret;
++}
++
++static int mt6369_vmch_eint_disable(struct regulator_dev *rdev)
++{
++	int ret;
++
++	ret = regmap_update_bits(rdev->regmap, MT6369_RG_LDO_VMCH_EN_ADDR,
++				 BIT(MT6369_RG_LDO_VMCH_EN_SHIFT), 0);
++	if (ret)
++		return ret;
++
++	udelay(1500); /* Must delay for VMCH discharging */
++	ret = regmap_update_bits(rdev->regmap, rdev->desc->enable_reg,
++				 rdev->desc->enable_mask, 0);
++	return ret;
++}
++
++static const struct regulator_ops mt6369_buck_ops = {
++	.list_voltage = regulator_list_voltage_linear_range,
++	.map_voltage = regulator_map_voltage_linear_range,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_time_sel = regulator_set_voltage_time_sel,
++	.enable = mt6369_buck_enable,
++	.disable = mt6369_buck_disable,
++	.is_enabled = regulator_is_enabled_regmap,
++	.set_mode = mt6369_regulator_set_mode,
++	.get_mode = mt6369_regulator_get_mode,
++};
++
++static const struct regulator_ops mt6369_volt_range_ops = {
++	.list_voltage = regulator_list_voltage_linear_range,
++	.map_voltage = regulator_map_voltage_linear_range,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_time_sel = regulator_set_voltage_time_sel,
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.set_mode = mt6369_regulator_set_mode,
++	.get_mode = mt6369_regulator_get_mode,
++};
++
++static const struct regulator_ops mt6369_volt_table_ops = {
++	.list_voltage = regulator_list_voltage_table,
++	.map_voltage = regulator_map_voltage_iterate,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_time_sel = regulator_set_voltage_time_sel,
++	.enable = regulator_enable_regmap,
++	.disable = regulator_disable_regmap,
++	.is_enabled = regulator_is_enabled_regmap,
++	.set_mode = mt6369_regulator_set_mode,
++	.get_mode = mt6369_regulator_get_mode,
++};
++
++static const struct regulator_ops mt6369_vmch_eint_ops = {
++	.list_voltage = regulator_list_voltage_table,
++	.map_voltage = regulator_map_voltage_iterate,
++	.set_voltage_sel = regulator_set_voltage_sel_regmap,
++	.get_voltage_sel = regulator_get_voltage_sel_regmap,
++	.set_voltage_time_sel = regulator_set_voltage_time_sel,
++	.enable = mt6369_vmch_eint_enable,
++	.disable = mt6369_vmch_eint_disable,
++	.is_enabled = regulator_is_enabled_regmap,
++	.set_mode = mt6369_regulator_set_mode,
++	.get_mode = mt6369_regulator_get_mode,
++};
++
++static int mt6369_of_parse_cb(struct device_node *np,
++			      const struct regulator_desc *desc,
++			      struct regulator_config *config);
++
++/* The array is indexed by id(MT6369_ID_XXX) */
++static struct mt6369_regulator_info mt6369_regulators[] = {
++	MT6369_BUCK(VBUCK1, 0, 1193750, 6250, mt_volt_range0,
++		    MT6369_RG_BUCK_VBUCK1_EN_ADDR,
++		    MT6369_RG_BUCK_VBUCK1_EN_SHIFT,
++		    MT6369_RG_BUCK_VBUCK1_VOSEL_ADDR,
++		    MT6369_RG_BUCK_VBUCK1_VOSEL_MASK,
++		    MT6369_RG_BUCK_VBUCK1_LP_ADDR,
++		    MT6369_RG_BUCK_VBUCK1_LP_SHIFT,
++		    MT6369_RG_VBUCK1_FCCM_ADDR,
++		    MT6369_RG_VBUCK1_FCCM_SHIFT),
++	MT6369_BUCK(VPA, 500000, 3600000, 50000, mt_volt_range1,
++		    MT6369_RG_BUCK_VPA_EN_ADDR,
++		    MT6369_RG_BUCK_VPA_EN_SHIFT,
++		    MT6369_RG_BUCK_VPA_VOSEL_ADDR,
++		    MT6369_RG_BUCK_VPA_VOSEL_MASK,
++		    MT6369_RG_BUCK_VPA_LP_ADDR,
++		    MT6369_RG_BUCK_VPA_LP_SHIFT,
++		    MT6369_RG_VPA_MODESET_ADDR,
++		    MT6369_RG_VPA_MODESET_SHIFT),
++	MT6369_LDO_LINEAR(VSRAM_CORE, 400000, 1193750, 6250, mt_volt_range2,
++			  MT6369_RG_LDO_VSRAM_CORE_EN_ADDR,
++			  MT6369_RG_LDO_VSRAM_CORE_EN_SHIFT,
++			  MT6369_RG_LDO_VSRAM_CORE_VOSEL_ADDR,
++			  MT6369_RG_LDO_VSRAM_CORE_VOSEL_MASK,
++			  MT6369_RG_LDO_VSRAM_CORE_LP_ADDR,
++			  MT6369_RG_LDO_VSRAM_CORE_LP_SHIFT),
++	MT6369_LDO_LINEAR(VDIGRF, 400000, 1193750, 6250, mt_volt_range2,
++			  MT6369_RG_LDO_VDIGRF_EN_ADDR,
++			  MT6369_RG_LDO_VDIGRF_EN_SHIFT,
++			  MT6369_RG_LDO_VDIGRF_VOSEL_ADDR,
++			  MT6369_RG_LDO_VDIGRF_VOSEL_MASK,
++			  MT6369_RG_LDO_VDIGRF_LP_ADDR,
++			  MT6369_RG_LDO_VDIGRF_LP_SHIFT),
++	MT6369_LDO(VAUX18, ldo_volt_table1,
++		   MT6369_RG_LDO_VAUX18_EN_ADDR, MT6369_RG_LDO_VAUX18_EN_SHIFT,
++		   MT6369_RG_VAUX18_VOSEL_ADDR,
++		   MT6369_RG_VAUX18_VOSEL_MASK,
++		   MT6369_RG_VAUX18_VOCAL_ADDR,
++		   MT6369_RG_VAUX18_VOCAL_MASK,
++		   MT6369_RG_LDO_VAUX18_LP_ADDR,
++		   MT6369_RG_LDO_VAUX18_LP_SHIFT),
++	MT6369_LDO(VUSB, ldo_volt_table2,
++		   MT6369_RG_LDO_VUSB_EN_ADDR, MT6369_RG_LDO_VUSB_EN_SHIFT,
++		   MT6369_RG_VUSB_VOSEL_ADDR,
++		   MT6369_RG_VUSB_VOSEL_MASK,
++		   MT6369_RG_VUSB_VOCAL_ADDR,
++		   MT6369_RG_VUSB_VOCAL_MASK,
++		   MT6369_RG_LDO_VUSB_LP_ADDR,
++		   MT6369_RG_LDO_VUSB_LP_SHIFT),
++	MT6369_LDO(VIBR, ldo_volt_table2,
++		   MT6369_RG_LDO_VIBR_EN_ADDR, MT6369_RG_LDO_VIBR_EN_SHIFT,
++		   MT6369_RG_VIBR_VOSEL_ADDR,
++		   MT6369_RG_VIBR_VOSEL_MASK,
++		   MT6369_RG_VIBR_VOCAL_ADDR,
++		   MT6369_RG_VIBR_VOCAL_MASK,
++		   MT6369_RG_LDO_VIBR_LP_ADDR,
++		   MT6369_RG_LDO_VIBR_LP_SHIFT),
++	MT6369_LDO(VIO28, ldo_volt_table2,
++		   MT6369_RG_LDO_VIO28_EN_ADDR, MT6369_RG_LDO_VIO28_EN_SHIFT,
++		   MT6369_RG_VIO28_VOSEL_ADDR,
++		   MT6369_RG_VIO28_VOSEL_MASK,
++		   MT6369_RG_VIO28_VOCAL_ADDR,
++		   MT6369_RG_VIO28_VOCAL_MASK,
++		   MT6369_RG_LDO_VIO28_LP_ADDR,
++		   MT6369_RG_LDO_VIO28_LP_SHIFT),
++	MT6369_LDO(VFP, ldo_volt_table2,
++		   MT6369_RG_LDO_VFP_EN_ADDR, MT6369_RG_LDO_VFP_EN_SHIFT,
++		   MT6369_RG_VFP_VOSEL_ADDR,
++		   MT6369_RG_VFP_VOSEL_MASK,
++		   MT6369_RG_VFP_VOCAL_ADDR,
++		   MT6369_RG_VFP_VOCAL_MASK,
++		   MT6369_RG_LDO_VFP_LP_ADDR,
++		   MT6369_RG_LDO_VFP_LP_SHIFT),
++	MT6369_LDO(VTP, ldo_volt_table2,
++		   MT6369_RG_LDO_VTP_EN_ADDR, MT6369_RG_LDO_VTP_EN_SHIFT,
++		   MT6369_RG_VTP_VOSEL_ADDR,
++		   MT6369_RG_VTP_VOSEL_MASK,
++		   MT6369_RG_VTP_VOCAL_ADDR,
++		   MT6369_RG_VTP_VOCAL_MASK,
++		   MT6369_RG_LDO_VTP_LP_ADDR,
++		   MT6369_RG_LDO_VTP_LP_SHIFT),
++	MT6369_LDO(VMCH, ldo_volt_table2,
++		   MT6369_RG_LDO_VMCH_EN_ADDR, MT6369_RG_LDO_VMCH_EN_SHIFT,
++		   MT6369_RG_VMCH_VOSEL_ADDR,
++		   MT6369_RG_VMCH_VOSEL_MASK,
++		   MT6369_RG_VMCH_VOCAL_ADDR,
++		   MT6369_RG_VMCH_VOCAL_MASK,
++		   MT6369_RG_LDO_VMCH_LP_ADDR,
++		   MT6369_RG_LDO_VMCH_LP_SHIFT),
++	MT6369_LDO(VMC, ldo_volt_table2,
++		   MT6369_RG_LDO_VMC_EN_ADDR, MT6369_RG_LDO_VMC_EN_SHIFT,
++		   MT6369_RG_VMC_VOSEL_ADDR,
++		   MT6369_RG_VMC_VOSEL_MASK,
++		   MT6369_RG_VMC_VOCAL_ADDR,
++		   MT6369_RG_VMC_VOCAL_MASK,
++		   MT6369_RG_LDO_VMC_LP_ADDR,
++		   MT6369_RG_LDO_VMC_LP_SHIFT),
++	MT6369_LDO(VCN33_1, ldo_volt_table2,
++		   MT6369_RG_LDO_VCN33_1_EN_ADDR, MT6369_RG_LDO_VCN33_1_EN_SHIFT,
++		   MT6369_RG_VCN33_1_VOSEL_ADDR,
++		   MT6369_RG_VCN33_1_VOSEL_MASK,
++		   MT6369_RG_VCN33_1_VOCAL_ADDR,
++		   MT6369_RG_VCN33_1_VOCAL_MASK,
++		   MT6369_RG_LDO_VCN33_1_LP_ADDR,
++		   MT6369_RG_LDO_VCN33_1_LP_SHIFT),
++	MT6369_LDO(VCN33_2, ldo_volt_table2,
++		   MT6369_RG_LDO_VCN33_2_EN_ADDR, MT6369_RG_LDO_VCN33_2_EN_SHIFT,
++		   MT6369_RG_VCN33_2_VOSEL_ADDR,
++		   MT6369_RG_VCN33_2_VOSEL_MASK,
++		   MT6369_RG_VCN33_2_VOCAL_ADDR,
++		   MT6369_RG_VCN33_2_VOCAL_MASK,
++		   MT6369_RG_LDO_VCN33_2_LP_ADDR,
++		   MT6369_RG_LDO_VCN33_2_LP_SHIFT),
++	MT6369_LDO(VAUD28, ldo_volt_table1,
++		   MT6369_RG_LDO_VAUD28_EN_ADDR, MT6369_RG_LDO_VAUD28_EN_SHIFT,
++		   MT6369_RG_VAUD28_VOSEL_ADDR,
++		   MT6369_RG_VAUD28_VOSEL_MASK,
++		   MT6369_RG_VAUD28_VOCAL_ADDR,
++		   MT6369_RG_VAUD28_VOCAL_MASK,
++		   MT6369_RG_LDO_VAUD28_LP_ADDR,
++		   MT6369_RG_LDO_VAUD28_LP_SHIFT),
++	MT6369_LDO(VANT18, ldo_volt_table3,
++		   MT6369_RG_LDO_VANT18_EN_ADDR, MT6369_RG_LDO_VANT18_EN_SHIFT,
++		   MT6369_RG_VANT18_VOSEL_ADDR,
++		   MT6369_RG_VANT18_VOSEL_MASK,
++		   MT6369_RG_VANT18_VOCAL_ADDR,
++		   MT6369_RG_VANT18_VOCAL_MASK,
++		   MT6369_RG_LDO_VANT18_LP_ADDR,
++		   MT6369_RG_LDO_VANT18_LP_SHIFT),
++	MT6369_LDO(VEFUSE, ldo_volt_table2,
++		   MT6369_RG_LDO_VEFUSE_EN_ADDR, MT6369_RG_LDO_VEFUSE_EN_SHIFT,
++		   MT6369_RG_VEFUSE_VOSEL_ADDR,
++		   MT6369_RG_VEFUSE_VOSEL_MASK,
++		   MT6369_RG_VEFUSE_VOCAL_ADDR,
++		   MT6369_RG_VEFUSE_VOCAL_MASK,
++		   MT6369_RG_LDO_VEFUSE_LP_ADDR,
++		   MT6369_RG_LDO_VEFUSE_LP_SHIFT),
++	MT6369_VMCH_EINT(EINT_HIGH, ldo_volt_table2),
++	MT6369_VMCH_EINT(EINT_LOW, ldo_volt_table2),
++};
++
++static void mt6369_oc_irq_enable_work(struct work_struct *work)
++{
++	struct delayed_work *dwork = to_delayed_work(work);
++	struct mt6369_regulator_info *info
++		= container_of(dwork, struct mt6369_regulator_info, oc_work);
++
++	enable_irq(info->irq);
++}
++
++static irqreturn_t mt6369_oc_irq(int irq, void *data)
++{
++	struct regulator_dev *rdev = (struct regulator_dev *)data;
++	struct mt6369_regulator_info *info = rdev_get_drvdata(rdev);
++
++	disable_irq_nosync(info->irq);
++	if (!regulator_is_enabled_regmap(rdev))
++		goto delayed_enable;
++	regulator_notifier_call_chain(rdev, REGULATOR_EVENT_OVER_CURRENT,
++				      NULL);
++delayed_enable:
++	schedule_delayed_work(&info->oc_work,
++			      msecs_to_jiffies(info->oc_irq_enable_delay_ms));
++	return IRQ_HANDLED;
++}
++
++static int mt6369_of_parse_cb(struct device_node *np,
++			      const struct regulator_desc *desc,
++			      struct regulator_config *config)
++{
++	int ret;
++	struct mt6369_regulator_info *info = config->driver_data;
++
++	if (info->irq > 0) {
++		ret = of_property_read_u32(np, "mediatek,oc-irq-enable-delay-ms",
++					   &info->oc_irq_enable_delay_ms);
++		if (ret || !info->oc_irq_enable_delay_ms)
++			info->oc_irq_enable_delay_ms = DEFAULT_DELAY_MS;
++	}
++	return 0;
++}
++
++static int mt6369_regulator_probe(struct platform_device *pdev)
++{
++	struct regulator_config config = {};
++	struct regulator_dev *rdev;
++	struct mt6369_regulator_info *info;
++	int i, ret;
++
++	config.dev = pdev->dev.parent;
++	config.regmap = dev_get_regmap(pdev->dev.parent, NULL);
++	for (i = 0; i < MT6369_MAX_REGULATOR; i++) {
++		info = &mt6369_regulators[i];
++		info->irq = platform_get_irq_byname_optional(pdev, info->desc.name);
++		info->oc_irq_enable_delay_ms = DEFAULT_DELAY_MS;
++		config.driver_data = info;
++
++		rdev = devm_regulator_register(&pdev->dev, &info->desc, &config);
++		if (IS_ERR(rdev)) {
++			ret = PTR_ERR(rdev);
++			dev_err(&pdev->dev, "failed to register %s, ret=%d\n",
++				info->desc.name, ret);
++			continue;
++		}
++
++		if (info->irq <= 0)
++			continue;
++		INIT_DELAYED_WORK(&info->oc_work, mt6369_oc_irq_enable_work);
++		ret = devm_request_threaded_irq(&pdev->dev, info->irq, NULL,
++						mt6369_oc_irq,
++						IRQF_TRIGGER_HIGH,
++						info->desc.name,
++						rdev);
++		if (ret) {
++			dev_err(&pdev->dev, "Failed to request IRQ:%s, ret=%d",
++				info->desc.name, ret);
++			continue;
++		}
++	}
++
++	return 0;
++}
++
++static void mt6369_regulator_shutdown(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct regmap *regmap;
++	int ret = 0;
++
++	regmap = dev_get_regmap(dev->parent, NULL);
++	if (!regmap) {
++		dev_notice(&pdev->dev, "invalid regmap.\n");
++		return;
++	}
++
++	ret = regmap_write(regmap, MT6369_TOP_CFG_ELR5, 0x1);
++	if (ret < 0) {
++		dev_notice(&pdev->dev, "enable sequence off failed.\n");
++		return;
++	}
++}
++
++static const struct platform_device_id mt6369_regulator_ids[] = {
++	{ "mt6369-regulator", 0},
++	{ /* sentinel */ },
++};
++MODULE_DEVICE_TABLE(platform, mt6369_regulator_ids);
++
++static struct platform_driver mt6369_regulator_driver = {
++	.driver = {
++		.name = "mt6369-regulator",
++	},
++	.probe = mt6369_regulator_probe,
++	.shutdown = mt6369_regulator_shutdown,
++	.id_table = mt6369_regulator_ids,
++};
++module_platform_driver(mt6369_regulator_driver);
++
++MODULE_AUTHOR("Jeter Chen <jeter.chen@mediatek.com>");
++MODULE_DESCRIPTION("Regulator Driver for MediaTek MT6369 PMIC");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/spmi/spmi-mtk-pmif.c b/drivers/spmi/spmi-mtk-pmif.c
+index 1048420..5c1c2d0 100644
+--- a/drivers/spmi/spmi-mtk-pmif.c
++++ b/drivers/spmi/spmi-mtk-pmif.c
+@@ -4,6 +4,7 @@
+ // Copyright (c) 2025 Collabora Ltd
+ //                    AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+ 
++#include <linux/bitops.h>
+ #include <linux/clk.h>
+ #include <linux/interrupt.h>
+ #include <linux/iopoll.h>
+@@ -52,6 +53,8 @@ struct pmif_data {
+ 	u32	soc_chan;
+ 	u8	spmi_ver;
+ 	u32	num_spmi_buses;
++	bool bootloader_clocks;
++	bool sid_irq_thread;
+ };
+ 
+ struct pmif_bus {
+@@ -65,6 +68,7 @@ struct pmif_bus {
+ 	u8 irq_min_sid;
+ 	u8 irq_max_sid;
+ 	u16 irq_en;
++	unsigned long sid_irq_en;
+ 	raw_spinlock_t	lock;
+ };
+ 
+@@ -565,7 +569,7 @@ static int mtk_spmi_rcs_irq_translate(struct irq_domain *d, struct irq_fwspec *f
+ 	struct device *dev = &pbus->ctrl->dev;
+ 	u32 *intspec = fwspec->param;
+ 
+-	if (intspec[0] > SPMI_MAX_SLAVE_ID)
++	if (intspec[0] >= SPMI_MAX_SLAVE_ID)
+ 		return -EINVAL;
+ 
+ 	/*
+@@ -636,6 +640,14 @@ static const struct pmif_data mt8195_pmif_arb = {
+ 	.soc_chan = 2,
+ };
+ 
++static const struct pmif_data mt6878_pmif_arb = {
++	.regs = mt8195_regs,
++	.spmimst_regs = mt8195_spmi_regs,
++	.soc_chan = 2,
++	.bootloader_clocks = true,
++	.sid_irq_thread = true,
++};
++
+ static const struct pmif_data mt8196_pmif_arb = {
+ 	.regs = mt8195_regs,
+ 	.spmimst_regs = mt8195_spmi_regs,
+@@ -644,25 +656,95 @@ static const struct pmif_data mt8196_pmif_arb = {
+ 	.num_spmi_buses = 2,
+ };
+ 
++static void mtk_spmi_sid_irq_enable(struct irq_data *d)
++{
++	struct pmif_bus *pbus = irq_data_get_irq_chip_data(d);
++
++	set_bit(irqd_to_hwirq(d), &pbus->sid_irq_en);
++}
++
++static void mtk_spmi_sid_irq_disable(struct irq_data *d)
++{
++	struct pmif_bus *pbus = irq_data_get_irq_chip_data(d);
++
++	clear_bit(irqd_to_hwirq(d), &pbus->sid_irq_en);
++}
++
++static const struct irq_chip mtk_spmi_sid_irq_chip = {
++	.name = "mt6878-spmi-rcs",
++	.flags = IRQCHIP_SKIP_SET_WAKE,
++	.irq_enable = mtk_spmi_sid_irq_enable,
++	.irq_disable = mtk_spmi_sid_irq_disable,
++};
++
++static int mtk_spmi_sid_irq_map(struct irq_domain *domain, unsigned int virq,
++			       irq_hw_number_t hwirq)
++{
++	struct pmif_bus *pbus = domain->host_data;
++
++	irq_domain_set_info(domain, virq, hwirq, &mtk_spmi_sid_irq_chip,
++			    pbus, handle_level_irq, NULL, NULL);
++	irq_set_nested_thread(virq, true);
++	irq_set_parent(virq, pbus->irq);
++	irq_set_noprobe(virq);
++	return 0;
++}
++
++static const struct irq_domain_ops mtk_spmi_sid_irq_domain_ops = {
++	.map = mtk_spmi_sid_irq_map,
++	.xlate = irq_domain_xlate_onecell,
++};
++
++static irqreturn_t mtk_spmi_sid_irq_thread(int irq, void *data)
++{
++	struct pmif_bus *pbus = data;
++	struct pmif *arb = to_mtk_pmif(pbus->ctrl);
++	bool handled = false;
++	unsigned int sid;
++
++	for (sid = 0; sid < SPMI_MAX_SLAVE_ID; sid++) {
++		enum spmi_regs reg = SPMI_SLV_3_0_EINT + sid / 4;
++		unsigned int mask = PMIF_RCS_IRQ_MASK << ((sid % 4) * 8);
++		unsigned int virq;
++
++		if (!(mtk_spmi_readl(arb, pbus, reg) & mask))
++			continue;
++
++		mtk_spmi_writel(arb, pbus, mask, reg);
++		handled = true;
++		if (!test_bit(sid, &pbus->sid_irq_en))
++			continue;
++
++		virq = irq_find_mapping(pbus->dom, sid);
++		if (virq)
++			handle_nested_irq(virq);
++	}
++
++	return handled ? IRQ_HANDLED : IRQ_NONE;
++}
++
+ static int mtk_spmi_irq_init(struct device_node *node,
+ 			     const struct pmif_data *pdata,
+ 			     struct pmif_bus *pbus)
+ {
+ 	struct pmif *arb = to_mtk_pmif(pbus->ctrl);
+ 	unsigned int i;
++	int ret;
+ 
+-	/* No interrupts required for SPMI 1.x controller */
+-	if (pdata->spmi_ver < 2) {
+-		pbus->dom = NULL;
++	if (pdata->spmi_ver < 2 && !pdata->sid_irq_thread)
+ 		return 0;
+-	}
+ 
+-	pbus->irq = of_irq_get_byname(node, "rcs");
++	pbus->irq = of_irq_get_byname(node, pdata->sid_irq_thread ? "rcs_irq" : "rcs");
+ 	if (pbus->irq <= 0)
+ 		return pbus->irq ? : -ENXIO;
+ 
+-	pbus->dom = irq_domain_create_tree(of_fwnode_handle(node),
+-					   &mtk_spmi_rcs_irq_domain_ops, pbus);
++	if (pdata->sid_irq_thread)
++		pbus->dom = irq_domain_create_linear(of_fwnode_handle(node),
++						    SPMI_MAX_SLAVE_ID,
++						    &mtk_spmi_sid_irq_domain_ops, pbus);
++	else
++		pbus->dom = irq_domain_create_tree(of_fwnode_handle(node),
++						  &mtk_spmi_rcs_irq_domain_ops, pbus);
+ 	if (!pbus->dom)
+ 		return -ENOMEM;
+ 
+@@ -670,16 +752,43 @@ static int mtk_spmi_irq_init(struct device_node *node,
+ 	for (i = SPMI_SLV_3_0_EINT; i <= SPMI_SLV_F_C_EINT; i++)
+ 		mtk_spmi_writel(arb, pbus, GENMASK(31, 0), i);
+ 
++	if (pdata->sid_irq_thread) {
++		ret = devm_request_threaded_irq(pbus->ctrl->dev.parent, pbus->irq,
++						NULL, mtk_spmi_sid_irq_thread, IRQF_ONESHOT,
++						"mt6878-spmi-rcs", pbus);
++		if (ret) {
++			irq_domain_remove(pbus->dom);
++			pbus->dom = NULL;
++			return ret;
++		}
++	}
++
+ 	return 0;
+ }
+ 
+-static void mtk_spmi_irq_remove(struct pmif_bus *pbus)
++static void mtk_spmi_irq_quiesce(struct pmif_bus *pbus)
+ {
++	struct pmif *arb = to_mtk_pmif(pbus->ctrl);
++
+ 	if (!pbus->dom)
+ 		return;
+ 
+-	irq_set_chained_handler_and_data(pbus->irq, NULL, NULL);
+-	irq_domain_remove(pbus->dom);
++	if (arb->data->sid_irq_thread)
++		devm_free_irq(pbus->ctrl->dev.parent, pbus->irq, pbus);
++	else
++		irq_set_chained_handler_and_data(pbus->irq, NULL, NULL);
++}
++
++static void mtk_spmi_bus_remove(void *data)
++{
++	struct pmif_bus *pbus = data;
++
++	mtk_spmi_irq_quiesce(pbus);
++	spmi_controller_remove(pbus->ctrl);
++	if (pbus->dom)
++		irq_domain_remove(pbus->dom);
++	clk_bulk_disable_unprepare(pbus->nclks, pbus->clks);
++	clk_bulk_put(pbus->nclks, pbus->clks);
+ }
+ 
+ static int mtk_spmi_bus_probe(struct platform_device *pdev,
+@@ -699,12 +808,12 @@ static int mtk_spmi_bus_probe(struct platform_device *pdev,
+ 		return dev_err_probe(&pdev->dev, bus_id,
+ 				     "Cannot find SPMI Bus alias ID\n");
+ 
+-	ctrl = devm_spmi_controller_alloc(&pdev->dev, sizeof(*pbus));
++	ctrl = devm_spmi_controller_alloc(&pdev->dev, 0);
+ 	if (IS_ERR(ctrl))
+ 		return PTR_ERR(ctrl);
+ 
+-	pbus = spmi_controller_get_drvdata(ctrl);
+ 	pbus->ctrl = ctrl;
++	spmi_controller_set_drvdata(ctrl, pbus);
+ 
+ 	idx = of_property_match_string(node, "reg-names", "pmif");
+ 	if (idx < 0)
+@@ -722,13 +831,17 @@ static int mtk_spmi_bus_probe(struct platform_device *pdev,
+ 	if (IS_ERR(pbus->spmimst_base))
+ 		return PTR_ERR(pbus->spmimst_base);
+ 
+-	pbus->nclks = ARRAY_SIZE(pmif_clock_names);
++	if (!pdata->bootloader_clocks || of_property_present(node, "clocks"))
++		pbus->nclks = ARRAY_SIZE(pmif_clock_names);
+ 	for (i = 0; i < pbus->nclks; i++) {
+ 		pbus->clks[i].id = pmif_clock_names[i];
+ 		pbus->clks[i].clk = of_clk_get_by_name(node, pbus->clks[i].id);
+-		if (IS_ERR(pbus->clks[i].clk))
+-			return dev_err_probe(&pdev->dev, PTR_ERR(pbus->clks[i].clk),
+-					     "Failed to get clocks\n");
++		if (IS_ERR(pbus->clks[i].clk)) {
++			err = dev_err_probe(&pdev->dev, PTR_ERR(pbus->clks[i].clk),
++					    "Failed to get clocks\n");
++			pbus->nclks = i;
++			goto err_put_clks;
++		}
+ 	}
+ 
+ 	err = clk_bulk_prepare_enable(pbus->nclks, pbus->clks);
+@@ -755,13 +868,16 @@ static int mtk_spmi_bus_probe(struct platform_device *pdev,
+ 	if (err)
+ 		goto err_remove_irq;
+ 
+-	if (pbus->dom)
++	if (pbus->dom && !pdata->sid_irq_thread)
+ 		irq_set_chained_handler_and_data(pbus->irq, mtk_spmi_handle_chained_irq, pbus);
+ 
+-	return 0;
++	return devm_add_action_or_reset(&pdev->dev, mtk_spmi_bus_remove, pbus);
+ 
+ err_remove_irq:
+-	mtk_spmi_irq_remove(pbus);
++	if (pbus->dom) {
++		mtk_spmi_irq_quiesce(pbus);
++		irq_domain_remove(pbus->dom);
++	}
+ err_disable_clks:
+ 	clk_bulk_disable_unprepare(pbus->nclks, pbus->clks);
+ err_put_clks:
+@@ -788,6 +904,12 @@ static int mtk_spmi_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	platform_set_drvdata(pdev, arb);
++	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
++	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
++	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
++	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
++	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
++	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
+ 
+ 	if (!arb->data->num_spmi_buses) {
+ 		ret = mtk_spmi_bus_probe(pdev, node, arb->data, &arb->bus[cur_bus]);
+@@ -797,6 +919,8 @@ static int mtk_spmi_probe(struct platform_device *pdev)
+ 		for_each_available_child_of_node_scoped(node, child) {
+ 			if (!of_node_name_eq(child, "spmi"))
+ 				continue;
++			if (cur_bus >= arb->data->num_spmi_buses || cur_bus >= PMIF_MAX_BUSES)
++				return -EINVAL;
+ 
+ 			ret = mtk_spmi_bus_probe(pdev, child, arb->data,
+ 						 &arb->bus[cur_bus]);
+@@ -806,38 +930,16 @@ static int mtk_spmi_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
+-	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
+-	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
+-	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
+-	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
+-	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
+-	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
+-
+ 	return 0;
+ }
+ 
+-static void mtk_spmi_remove(struct platform_device *pdev)
+-{
+-	struct pmif *arb = platform_get_drvdata(pdev);
+-	int i;
+-
+-	for (i = 0; i < PMIF_MAX_BUSES; i++) {
+-		struct pmif_bus *pbus = &arb->bus[i];
+-
+-		if (!pbus->ctrl)
+-			continue;
+-
+-		mtk_spmi_irq_remove(pbus);
+-		spmi_controller_remove(pbus->ctrl);
+-		clk_bulk_disable_unprepare(pbus->nclks, pbus->clks);
+-		clk_bulk_put(pbus->nclks, pbus->clks);
+-	}
+-}
+-
+ static const struct of_device_id mtk_spmi_match_table[] = {
+ 	{
+ 		.compatible = "mediatek,mt6873-spmi",
+ 		.data = &mt6873_pmif_arb,
++	}, {
++		.compatible = "mediatek,mt6878-spmi",
++		.data = &mt6878_pmif_arb,
+ 	}, {
+ 		.compatible = "mediatek,mt8195-spmi",
+ 		.data = &mt8195_pmif_arb,
+@@ -856,7 +958,6 @@ static struct platform_driver mtk_spmi_driver = {
+ 		.of_match_table = mtk_spmi_match_table,
+ 	},
+ 	.probe		= mtk_spmi_probe,
+-	.remove		= mtk_spmi_remove,
+ };
+ module_platform_driver(mtk_spmi_driver);
+ 
+diff --git a/include/dt-bindings/iio/adc/mediatek,mt6375-adc.h b/include/dt-bindings/iio/adc/mediatek,mt6375-adc.h
+new file mode 100644
+index 0000000..ab8d6e8
+--- /dev/null
++++ b/include/dt-bindings/iio/adc/mediatek,mt6375-adc.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _DT_BINDINGS_IIO_ADC_MEDIATEK_MT6375_H
++#define _DT_BINDINGS_IIO_ADC_MEDIATEK_MT6375_H
++
++#define MT6375_ADC_VBATMON	0
++#define MT6375_ADC_CHGVIN	1
++#define MT6375_ADC_USBDP	2
++#define MT6375_ADC_VSYS		3
++#define MT6375_ADC_VBAT		4
++#define MT6375_ADC_IBUS		5
++#define MT6375_ADC_IBAT		6
++#define MT6375_ADC_USBDM	7
++#define MT6375_ADC_TEMPJC	8
++#define MT6375_ADC_VREFTS	9
++#define MT6375_ADC_TS		10
++#define MT6375_ADC_PDVBUS	11
++#define MT6375_ADC_CC1		12
++#define MT6375_ADC_CC2		13
++#define MT6375_ADC_SBU1		14
++#define MT6375_ADC_SBU2		15
++#define MT6375_ADC_FGCIC1	16
++#define MT6375_ADC_MAX_CHANNEL	17
++
++#endif
+diff --git a/include/dt-bindings/iio/adc/mediatek,mt6375-auxadc.h b/include/dt-bindings/iio/adc/mediatek,mt6375-auxadc.h
+new file mode 100644
+index 0000000..f829d13
+--- /dev/null
++++ b/include/dt-bindings/iio/adc/mediatek,mt6375-auxadc.h
+@@ -0,0 +1,9 @@
++/* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
++#ifndef _DT_BINDINGS_MEDIATEK_MT6375_AUXADC_H
++#define _DT_BINDINGS_MEDIATEK_MT6375_AUXADC_H
++
++#define MT6375_AUXADC_BATSNS	0
++#define MT6375_AUXADC_BATON	1
++#define MT6375_AUXADC_VREF	2
++
++#endif
+diff --git a/include/dt-bindings/iio/mt635x-auxadc.h b/include/dt-bindings/iio/mt635x-auxadc.h
+new file mode 100644
+index 0000000..56aad0c
+--- /dev/null
++++ b/include/dt-bindings/iio/mt635x-auxadc.h
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2020 MediaTek Inc.
++ */
++
++#ifndef _DT_BINDINGS_MT635X_AUXADC_H
++#define _DT_BINDINGS_MT635X_AUXADC_H
++
++#define AUXADC_BATADC				0x00
++#define AUXADC_ISENSE				0x01
++#define AUXADC_VCDT				0x02
++#define AUXADC_BAT_TEMP				0x03
++#define AUXADC_BATID				0x04
++#define AUXADC_CHIP_TEMP			0x05
++#define AUXADC_VCORE_TEMP			0x06
++#define AUXADC_VPROC_TEMP			0x07
++#define AUXADC_VGPU_TEMP			0x08
++#define AUXADC_ACCDET				0x09
++#define AUXADC_VDCXO				0x0a
++#define AUXADC_TSX_TEMP				0x0b
++#define AUXADC_HPOFS_CAL			0x0c
++#define AUXADC_DCXO_TEMP			0x0d
++#define AUXADC_VBIF				0x0e
++#define AUXADC_IMP				0x0f
++#define AUXADC_IMIX_R				0x10
++#define AUXADC_VTREF				0x11
++#define AUXADC_VSYSSNS				0x12
++#define AUXADC_VIN1				0x13
++#define AUXADC_VIN2				0x14
++#define AUXADC_VIN3				0x15
++#define AUXADC_VIN4				0x16
++#define AUXADC_VIN5				0x17
++#define AUXADC_VIN6				0x18
++#define AUXADC_VIN7				0x19
++
++#define AUXADC_CHAN_MIN				AUXADC_BATADC
++#define AUXADC_CHAN_MAX				AUXADC_VIN7
++
++#define ADC_PURES_100K				0
++#define ADC_PURES_30K				1
++#define ADC_PURES_400K				2
++#define ADC_PURES_OPEN				3
++
++#define ADC_PURES_100K_MASK			(ADC_PURES_100K << 8)
++#define ADC_PURES_30K_MASK			(ADC_PURES_30K << 8)
++#define ADC_PURES_400K_MASK			(ADC_PURES_400K << 8)
++#define ADC_PURES_OPEN_MASK			(ADC_PURES_OPEN << 8)
++
++#endif
+diff --git a/include/linux/mfd/mt6363/registers.h b/include/linux/mfd/mt6363/registers.h
+new file mode 100644
+index 0000000..28a3107
+--- /dev/null
++++ b/include/linux/mfd/mt6363/registers.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __LINUX_MFD_MT6363_REGISTERS_H
++#define __LINUX_MFD_MT6363_REGISTERS_H
++
++#define MT6363_TOPSTATUS			0x001e
++#define MT6363_TOP_INT_STATUS1			0x004e
++#define MT6363_RCS_INT_DONE			0x041b
++#define MT6363_PSC_TOP_INT_CON0			0x090f
++#define MT6363_PSC_TOP_INT_STATUS0		0x091b
++
++#define MT6363_AUXADC_ADC0_L			0x1088
++#define MT6363_AUXADC_ADC3_L			0x108e
++#define MT6363_AUXADC_ADC4_L			0x1090
++#define MT6363_AUXADC_ADC11_L			0x109e
++#define MT6363_AUXADC_ADC38_L			0x10c4
++#define MT6363_AUXADC_ADC39_L			0x10c6
++#define MT6363_AUXADC_ADC40_L			0x10c8
++#define MT6363_AUXADC_ADC_CH12_L			0x10d2
++#define MT6363_AUXADC_ADC_CH14_L			0x10d8
++#define MT6363_AUXADC_ADC42_L			0x10dc
++#define MT6363_AUXADC_RQST0			0x1108
++#define MT6363_AUXADC_RQST1			0x1109
++#define MT6363_AUXADC_RQST3			0x110c
++#define MT6363_SDMADC_RQST0			0x110e
++#define MT6363_SDMADC_CON0			0x11c4
++#define MT6363_AUXADC_IMP0			0x1208
++#define MT6363_AUXADC_IMP1			0x1209
++
++#define MT6363_VCN13_VSEL			0x1b3f
++#define MT6363_VSRAM_CPUM_VSEL			0x1b45
++#define MT6363_VRFIO18_ENABLE			0x1bcd
++#define MT6363_VCN13_ENABLE			0x1d07
++#define MT6363_VSRAM_CPUM_ENABLE		0x1e1d
++#define MT6363_VRFIO18_VSEL			0x1f2c
++
++#endif
+diff --git a/include/linux/regulator/mt6369-regulator.h b/include/linux/regulator/mt6369-regulator.h
+new file mode 100644
+index 0000000..74008d6
+--- /dev/null
++++ b/include/linux/regulator/mt6369-regulator.h
+@@ -0,0 +1,205 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2021 MediaTek Inc.
++ */
++
++#ifndef __LINUX_REGULATOR_MT6369_H
++#define __LINUX_REGULATOR_MT6369_H
++
++enum {
++	MT6369_ID_VBUCK1,
++	MT6369_ID_VPA,
++	MT6369_ID_VSRAM_CORE,
++	MT6369_ID_VDIGRF,
++	MT6369_ID_VAUX18,
++	MT6369_ID_VUSB,
++	MT6369_ID_VIBR,
++	MT6369_ID_VIO28,
++	MT6369_ID_VFP,
++	MT6369_ID_VTP,
++	MT6369_ID_VMCH,
++	MT6369_ID_VMC,
++	MT6369_ID_VCN33_1,
++	MT6369_ID_VCN33_2,
++	MT6369_ID_VAUD28,
++	MT6369_ID_VANT18,
++	MT6369_ID_VEFUSE,
++	MT6369_ID_VMCH_EINT_HIGH,
++	MT6369_ID_VMCH_EINT_LOW,
++	MT6369_MAX_REGULATOR,
++};
++
++/* Register */
++#define MT6369_TOP_CFG_ELR5			    0x14b
++#define MT6369_TOP_TMA_KEY_L                        0x39e
++#define MT6369_BUCK_TOP_KEY_PROT_LO                 0x1421
++#define MT6369_RG_BUCK_VBUCK1_EN_ADDR               0x240
++#define MT6369_RG_BUCK_VBUCK1_EN_SHIFT              1
++#define MT6369_RG_BUCK_VPA_EN_ADDR                  0x243
++#define MT6369_RG_BUCK_VPA_EN_SHIFT                 3
++#define MT6369_RG_BUCK_VBUCK1_LP_ADDR               0x246
++#define MT6369_RG_BUCK_VBUCK1_LP_SHIFT              1
++#define MT6369_RG_BUCK_VPA_LP_ADDR                  0x249
++#define MT6369_RG_BUCK_VPA_LP_SHIFT                 3
++#define MT6369_RG_BUCK_VBUCK1_VOSEL_ADDR            0x24d
++#define MT6369_RG_BUCK_VBUCK1_VOSEL_MASK            0xff
++#define MT6369_RG_BUCK_VPA_VOSEL_ADDR               0x257
++#define MT6369_RG_BUCK_VPA_VOSEL_MASK               0x7f
++#define MT6369_RG_VBUCK1_FCCM_ADDR                  0x1594
++#define MT6369_RG_VBUCK1_FCCM_SHIFT                 0
++#define MT6369_RG_VPA_MODESET_ADDR                  0x1608
++#define MT6369_RG_VPA_MODESET_SHIFT	            1
++#define MT6369_RG_VMDDR_VOSEL_0_ADDR                0x1b37
++#define MT6369_RG_VMDDR_VOSEL_0_MASK                0xf
++#define MT6369_RG_VMDDR_VOCAL_0_ADDR                0x1b37
++#define MT6369_RG_VMDDR_VOCAL_0_MASK                0xf0
++#define MT6369_RG_VMDDQ_VOSEL_0_ADDR                0x1b3a
++#define MT6369_RG_VMDDQ_VOSEL_0_MASK                0xf
++#define MT6369_RG_VMDDQ_VOCAL_0_ADDR                0x1b3a
++#define MT6369_RG_VMDDQ_VOCAL_0_MASK                0xf0
++#define MT6369_RG_LDO_VSRAM_CORE_VOSEL_ADDR         0x1b3e
++#define MT6369_RG_LDO_VSRAM_CORE_VOSEL_MASK         0x7f
++#define MT6369_RG_LDO_VDIGRF_VOSEL_ADDR             0x1b3f
++#define MT6369_RG_LDO_VDIGRF_VOSEL_MASK             0x7f
++#define MT6369_RG_LDO_VMDDR_EN_ADDR                 0x1b87
++#define MT6369_RG_LDO_VMDDR_EN_SHIFT                0
++#define MT6369_RG_LDO_VMDDR_LP_ADDR                 0x1b87
++#define MT6369_RG_LDO_VMDDR_LP_SHIFT                1
++#define MT6369_RG_LDO_VMDDQ_EN_ADDR                 0x1b95
++#define MT6369_RG_LDO_VMDDQ_EN_SHIFT                0
++#define MT6369_RG_LDO_VMDDQ_LP_ADDR                 0x1b95
++#define MT6369_RG_LDO_VMDDQ_LP_SHIFT                1
++#define MT6369_RG_LDO_VSIM1_EN_ADDR                 0x1ba3
++#define MT6369_RG_LDO_VSIM1_EN_SHIFT                0
++#define MT6369_RG_LDO_VSIM1_LP_ADDR                 0x1ba3
++#define MT6369_RG_LDO_VSIM1_LP_SHIFT                1
++#define MT6369_RG_LDO_VSIM2_EN_ADDR                 0x1bb2
++#define MT6369_RG_LDO_VSIM2_EN_SHIFT                0
++#define MT6369_RG_LDO_VSIM2_LP_ADDR                 0x1bb2
++#define MT6369_RG_LDO_VSIM2_LP_SHIFT                1
++#define MT6369_RG_LDO_VIBR_EN_ADDR                  0x1bc1
++#define MT6369_RG_LDO_VIBR_EN_SHIFT                 0
++#define MT6369_RG_LDO_VIBR_LP_ADDR                  0x1bc1
++#define MT6369_RG_LDO_VIBR_LP_SHIFT                 1
++#define MT6369_RG_LDO_VIO28_EN_ADDR                 0x1bcf
++#define MT6369_RG_LDO_VIO28_EN_SHIFT                0
++#define MT6369_RG_LDO_VIO28_LP_ADDR                 0x1bcf
++#define MT6369_RG_LDO_VIO28_LP_SHIFT                1
++#define MT6369_RG_LDO_VFP_EN_ADDR                   0x1c07
++#define MT6369_RG_LDO_VFP_EN_SHIFT                  0
++#define MT6369_RG_LDO_VFP_LP_ADDR                   0x1c07
++#define MT6369_RG_LDO_VFP_LP_SHIFT                  1
++#define MT6369_RG_LDO_VTP_EN_ADDR                   0x1c15
++#define MT6369_RG_LDO_VTP_EN_SHIFT                  0
++#define MT6369_RG_LDO_VTP_LP_ADDR                   0x1c15
++#define MT6369_RG_LDO_VTP_LP_SHIFT                  1
++#define MT6369_RG_LDO_VUSB_EN_ADDR                  0x1c23
++#define MT6369_RG_LDO_VUSB_EN_SHIFT                 0
++#define MT6369_RG_LDO_VUSB_LP_ADDR                  0x1c23
++#define MT6369_RG_LDO_VUSB_LP_SHIFT                 1
++#define MT6369_RG_LDO_VAUD28_EN_ADDR                0x1c31
++#define MT6369_RG_LDO_VAUD28_EN_SHIFT               0
++#define MT6369_RG_LDO_VAUD28_LP_ADDR                0x1c31
++#define MT6369_RG_LDO_VAUD28_LP_SHIFT               1
++#define MT6369_RG_LDO_VCN33_1_EN_ADDR               0x1c3f
++#define MT6369_RG_LDO_VCN33_1_EN_SHIFT              0
++#define MT6369_RG_LDO_VCN33_1_LP_ADDR               0x1c3f
++#define MT6369_RG_LDO_VCN33_1_LP_SHIFT              1
++#define MT6369_RG_LDO_VCN33_2_EN_ADDR               0x1c4d
++#define MT6369_RG_LDO_VCN33_2_EN_SHIFT              0
++#define MT6369_RG_LDO_VCN33_2_LP_ADDR               0x1c4d
++#define MT6369_RG_LDO_VCN33_2_LP_SHIFT              1
++#define MT6369_RG_LDO_VEFUSE_EN_ADDR                0x1c87
++#define MT6369_RG_LDO_VEFUSE_EN_SHIFT               0
++#define MT6369_RG_LDO_VEFUSE_LP_ADDR                0x1c87
++#define MT6369_RG_LDO_VEFUSE_LP_SHIFT               1
++#define MT6369_RG_LDO_VMCH_EN_ADDR                  0x1c95
++#define MT6369_RG_LDO_VMCH_EN_SHIFT                 0
++#define MT6369_RG_LDO_VMCH_LP_ADDR                  0x1c95
++#define MT6369_RG_LDO_VMCH_LP_SHIFT                 1
++#define MT6369_RG_LDO_VMC_EN_ADDR                   0x1ca4
++#define MT6369_RG_LDO_VMC_EN_SHIFT                  0
++#define MT6369_RG_LDO_VMC_LP_ADDR                   0x1ca4
++#define MT6369_RG_LDO_VMC_LP_SHIFT                  1
++#define MT6369_RG_LDO_VANT18_EN_ADDR                0x1cb2
++#define MT6369_RG_LDO_VANT18_EN_SHIFT               0
++#define MT6369_RG_LDO_VANT18_LP_ADDR                0x1cb2
++#define MT6369_RG_LDO_VANT18_LP_SHIFT               1
++#define MT6369_RG_LDO_VAUX18_EN_ADDR                0x1cc0
++#define MT6369_RG_LDO_VAUX18_EN_SHIFT               0
++#define MT6369_RG_LDO_VAUX18_LP_ADDR                0x1cc0
++#define MT6369_RG_LDO_VAUX18_LP_SHIFT               1
++#define MT6369_RG_LDO_VSRAM_CORE_EN_ADDR            0x1d07
++#define MT6369_RG_LDO_VSRAM_CORE_EN_SHIFT           0
++#define MT6369_RG_LDO_VSRAM_CORE_LP_ADDR            0x1d07
++#define MT6369_RG_LDO_VSRAM_CORE_LP_SHIFT           1
++#define MT6369_RG_LDO_VDIGRF_EN_ADDR                0x1d21
++#define MT6369_RG_LDO_VDIGRF_EN_SHIFT               0
++#define MT6369_RG_LDO_VDIGRF_LP_ADDR                0x1d21
++#define MT6369_RG_LDO_VDIGRF_LP_SHIFT               1
++#define MT6369_RG_VAUX18_VOCAL_ADDR                 0x1d88
++#define MT6369_RG_VAUX18_VOCAL_MASK                 0xf
++#define MT6369_RG_VAUX18_VOSEL_ADDR                 0x1d89
++#define MT6369_RG_VAUX18_VOSEL_MASK                 0xf
++#define MT6369_RG_VSIM1_VOCAL_ADDR                  0x1d8c
++#define MT6369_RG_VSIM1_VOCAL_MASK                  0xf
++#define MT6369_RG_VSIM1_VOSEL_ADDR                  0x1d8d
++#define MT6369_RG_VSIM1_VOSEL_MASK                  0xf
++#define MT6369_RG_VSIM2_VOCAL_ADDR                  0x1d90
++#define MT6369_RG_VSIM2_VOCAL_MASK                  0xf
++#define MT6369_RG_VSIM2_VOSEL_ADDR                  0x1d91
++#define MT6369_RG_VSIM2_VOSEL_MASK                  0xf
++#define MT6369_RG_VUSB_VOCAL_ADDR                   0x1d94
++#define MT6369_RG_VUSB_VOCAL_MASK                   0xf
++#define MT6369_RG_VUSB_VOSEL_ADDR                   0x1d95
++#define MT6369_RG_VUSB_VOSEL_MASK                   0xf
++#define MT6369_RG_VIBR_VOCAL_ADDR                   0x1d98
++#define MT6369_RG_VIBR_VOCAL_MASK                   0xf
++#define MT6369_RG_VIBR_VOSEL_ADDR                   0x1d99
++#define MT6369_RG_VIBR_VOSEL_MASK                   0xf
++#define MT6369_RG_VIO28_VOCAL_ADDR                  0x1d9c
++#define MT6369_RG_VIO28_VOCAL_MASK                  0xf
++#define MT6369_RG_VIO28_VOSEL_ADDR                  0x1d9d
++#define MT6369_RG_VIO28_VOSEL_MASK                  0xf
++#define MT6369_RG_VFP_VOCAL_ADDR                    0x1da0
++#define MT6369_RG_VFP_VOCAL_MASK                    0xf
++#define MT6369_RG_VFP_VOSEL_ADDR                    0x1da1
++#define MT6369_RG_VFP_VOSEL_MASK                    0xf
++#define MT6369_RG_VTP_VOCAL_ADDR                    0x1da4
++#define MT6369_RG_VTP_VOCAL_MASK                    0xf
++#define MT6369_RG_VTP_VOSEL_ADDR                    0x1da5
++#define MT6369_RG_VTP_VOSEL_MASK                    0xf
++#define MT6369_RG_VMCH_VOCAL_ADDR                   0x1da8
++#define MT6369_RG_VMCH_VOCAL_MASK                   0xf
++#define MT6369_RG_VMCH_VOSEL_ADDR                   0x1da9
++#define MT6369_RG_VMCH_VOSEL_MASK                   0xf
++#define MT6369_RG_VMC_VOCAL_ADDR                    0x1dac
++#define MT6369_RG_VMC_VOCAL_MASK                    0xf
++#define MT6369_RG_VMC_VOSEL_ADDR                    0x1dad
++#define MT6369_RG_VMC_VOSEL_MASK                    0xf
++#define MT6369_RG_VCN33_1_VOCAL_ADDR                0x1db0
++#define MT6369_RG_VCN33_1_VOCAL_MASK                0xf
++#define MT6369_RG_VCN33_1_VOSEL_ADDR                0x1db1
++#define MT6369_RG_VCN33_1_VOSEL_MASK                0xf
++#define MT6369_RG_VCN33_2_VOCAL_ADDR                0x1db4
++#define MT6369_RG_VCN33_2_VOCAL_MASK                0xf
++#define MT6369_RG_VCN33_2_VOSEL_ADDR                0x1db5
++#define MT6369_RG_VCN33_2_VOSEL_MASK                0xf
++#define MT6369_RG_VAUD28_VOCAL_ADDR                 0x1db8
++#define MT6369_RG_VAUD28_VOCAL_MASK                 0xf
++#define MT6369_RG_VAUD28_VOSEL_ADDR                 0x1db9
++#define MT6369_RG_VAUD28_VOSEL_MASK                 0xf
++#define MT6369_RG_VANT18_VOCAL_ADDR                 0x1e08
++#define MT6369_RG_VANT18_VOCAL_MASK                 0xf
++#define MT6369_RG_VANT18_VOSEL_ADDR                 0x1e09
++#define MT6369_RG_VANT18_VOSEL_MASK                 0xf
++#define MT6369_RG_VEFUSE_VOCAL_ADDR                 0x1e0c
++#define MT6369_RG_VEFUSE_VOCAL_MASK                 0xf
++#define MT6369_RG_VEFUSE_VOSEL_ADDR                 0x1e0d
++#define MT6369_RG_VEFUSE_VOSEL_MASK                 0xf
++#define MT6369_LDO_VMCH_EINT                        0x1ca3
++#define MT6369_RG_LDO_VMCH_EINT_EN_MASK             0x1
++#define MT6369_RG_LDO_VMCH_EINT_POL_MASK            0x4
++#define MT6369_RG_LDO_VMCH_EINT_DB_MASK             0x10
++
++#endif /* __LINUX_REGULATOR_MT6369_H */

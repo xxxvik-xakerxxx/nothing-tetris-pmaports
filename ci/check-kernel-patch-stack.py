@@ -52,8 +52,7 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
         for name in plan["patches"]:
-            flags = ["--fuzz=0"] if name in smoke.STRICT_PATCHES else []
-            result = subprocess.run(["patch", "--batch", *flags, "-p1", "-i", str(package / name)],
+            result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(package / name)],
                                     cwd=root, capture_output=True, text=True)
             if result.returncode:
                 print(result.stdout + result.stderr)

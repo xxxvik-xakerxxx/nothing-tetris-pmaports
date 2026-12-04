@@ -1,0 +1,592 @@
+Subject: [PATCH] mt6878: consolidate Tetris usb support
+
+Add Tetris USB-C power and role switching and the HL5280 audio mux.
+---
+
+diff --git a/Documentation/devicetree/bindings/usb/fcs,fsa4480.yaml b/Documentation/devicetree/bindings/usb/fcs,fsa4480.yaml
+index 89b1fb9..28d9671 100644
+--- a/Documentation/devicetree/bindings/usb/fcs,fsa4480.yaml
++++ b/Documentation/devicetree/bindings/usb/fcs,fsa4480.yaml
+@@ -17,6 +17,7 @@ properties:
+           - enum:
+               - ocs,ocp96011
+           - const: fcs,fsa4480
++      - const: mediatek,hl5280
+ 
+   reg:
+     maxItems: 1
+diff --git a/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml b/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
+index 21fc6bb..e5e5413 100644
+--- a/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
++++ b/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
+@@ -213,6 +213,12 @@ properties:
+       bit1 for u2port1, ... etc; but can't disable u2port0 if dual role mode
+       is enabled, so will be skipped in this case.
+ 
++  mediatek,force-vbus:
++    $ref: /schemas/types.yaml#/definitions/flag
++    description:
++      Force the internal VBUS valid signal while the device-mode gadget is
++      connected on controllers without a VBUS detection pin.
++
+ # Required child node when support dual-role
+ patternProperties:
+   "^usb@[0-9a-f]+$":
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+index 9d219f3..0c2ab2c 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -162,6 +162,77 @@
+ 	};
+ };
+ 
++&i2c3 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	clock-frequency = <400000>;
++
++	audio-switch@42 {
++		compatible = "mediatek,hl5280";
++		reg = <0x42>;
++		mode-switch;
++		orientation-switch;
++
++		port {
++			hl5280_sbu_mux: endpoint {
++				remote-endpoint = <&typec_sbu_mux>;
++			};
++		};
++	};
++};
++
++&i2c4 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	clock-frequency = <400000>;
++	pinctrl-0 = <&rt1711h_int_default>;
++	pinctrl-names = "default";
++	status = "okay";
++
++	typec@4e {
++		compatible = "richtek,rt1711h";
++		reg = <0x4e>;
++		interrupt-parent = <&pio>;
++		interrupts = <41 IRQ_TYPE_LEVEL_LOW>;
++		wakeup-source;
++		status = "disabled";
++
++		connector {
++			compatible = "usb-c-connector";
++			label = "USB-C";
++			data-role = "dual";
++			power-role = "dual";
++			try-power-role = "sink";
++			source-pdos = <PDO_FIXED(5000, 500,
++				 PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
++			sink-pdos = <PDO_FIXED(5000, 2000,
++				PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
++			op-sink-microwatt = <10000000>;
++
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++
++					typec_hs: endpoint {
++						remote-endpoint = <&ssusb_role_sw>;
++					};
++				};
++
++				port@2 {
++					reg = <2>;
++
++					typec_sbu_mux: endpoint {
++						remote-endpoint = <&hl5280_sbu_mux>;
++					};
++				};
++			};
++		};
++	};
++};
++
+ &i2c5 {
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+@@ -520,6 +591,14 @@
+ 		};
+ 	};
+ 
++	rt1711h_int_default: rt1711h-int-default {
++		pins-int {
++			pinmux = <PINMUX_GPIO41__FUNC_GPIO41>;
++			input-enable;
++			bias-pull-up;
++		};
++	};
++
+ 	touch_pins_default: touch-default {
+ 		pins-i2c {
+ 			pinmux = <PINMUX_GPIO129__FUNC_SCL2>,
+diff --git a/drivers/usb/mtu3/mtu3.h b/drivers/usb/mtu3/mtu3.h
+index ba5a636..f197f60 100644
+--- a/drivers/usb/mtu3/mtu3.h
++++ b/drivers/usb/mtu3/mtu3.h
+@@ -234,6 +234,7 @@ struct otg_switch_mtk {
+  * @vusb33: usb3.3V shared by device/host IP
+  * @dr_mode: works in which mode:
+  *		host only, device only or dual-role mode
++ * @force_vbus: force internal VBUS valid while the gadget is connected
+  * @u2_ports: number of usb2.0 host ports
+  * @u3_ports: number of usb3.0 host ports
+  * @u2p_dis_msk: mask of disabling usb2 ports, e.g. bit0==1 to
+@@ -262,6 +263,7 @@ struct ssusb_mtk {
+ 	struct otg_switch_mtk otg_switch;
+ 	enum usb_dr_mode dr_mode;
+ 	bool is_host;
++	bool force_vbus;
+ 	int u2_ports;
+ 	int u3_ports;
+ 	int u2p_dis_msk;
+diff --git a/drivers/usb/mtu3/mtu3_core.c b/drivers/usb/mtu3/mtu3_core.c
+index 66dbfe1..0cbb477 100644
+--- a/drivers/usb/mtu3/mtu3_core.c
++++ b/drivers/usb/mtu3/mtu3_core.c
+@@ -339,13 +339,42 @@ void mtu3_ep_stall_set(struct mtu3_ep *mep, bool set)
+ 		set ? "SEND STALL" : "CLEAR STALL, with EP RESET");
+ }
+ 
++static void mtu3_force_vbus(struct mtu3 *mtu, bool on)
++{
++	struct ssusb_mtk *ssusb = mtu->ssusb;
++	u32 misc;
++	u32 u2ctl;
++
++	if (!ssusb->force_vbus)
++		return;
++
++	u2ctl = mtu3_readl(ssusb->ippc_base, SSUSB_U2_CTRL(0));
++	misc = mtu3_readl(ssusb->mac_base, U3D_MISC_CTRL);
++	if (on) {
++		u2ctl &= ~SSUSB_U2_PORT_OTG_SEL;
++		misc |= VBUS_FRC_EN | VBUS_ON;
++	} else {
++		u2ctl |= SSUSB_U2_PORT_OTG_SEL;
++		misc &= ~(VBUS_FRC_EN | VBUS_ON);
++	}
++
++	mtu3_writel(ssusb->ippc_base, SSUSB_U2_CTRL(0), u2ctl);
++	mtu3_writel(ssusb->mac_base, U3D_MISC_CTRL, misc);
++}
++
+ void mtu3_dev_on_off(struct mtu3 *mtu, int is_on)
+ {
++	if (is_on)
++		mtu3_force_vbus(mtu, true);
++
+ 	if (mtu->u3_capable && mtu->speed >= USB_SPEED_SUPER)
+ 		mtu3_ss_func_set(mtu, is_on);
+ 	else
+ 		mtu3_hs_softconn_set(mtu, is_on);
+ 
++	if (!is_on)
++		mtu3_force_vbus(mtu, false);
++
+ 	dev_info(mtu->dev, "gadget (%s) pullup D%s\n",
+ 		usb_speed_string(mtu->speed), is_on ? "+" : "-");
+ }
+diff --git a/drivers/usb/mtu3/mtu3_plat.c b/drivers/usb/mtu3/mtu3_plat.c
+index cc8a864..ccc283c 100644
+--- a/drivers/usb/mtu3/mtu3_plat.c
++++ b/drivers/usb/mtu3/mtu3_plat.c
+@@ -270,6 +270,8 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
+ 	ssusb->dr_mode = usb_get_dr_mode(dev);
+ 	if (ssusb->dr_mode == USB_DR_MODE_UNKNOWN)
+ 		ssusb->dr_mode = USB_DR_MODE_OTG;
++	ssusb->force_vbus =
++		of_property_read_bool(node, "mediatek,force-vbus");
+ 
+ 	of_property_read_u32(node, "mediatek,u3p-dis-msk", &ssusb->u3p_dis_msk);
+ 
+diff --git a/drivers/usb/typec/mux/fsa4480.c b/drivers/usb/typec/mux/fsa4480.c
+index bea0c1d..1a047d7 100644
+--- a/drivers/usb/typec/mux/fsa4480.c
++++ b/drivers/usb/typec/mux/fsa4480.c
+@@ -9,6 +9,7 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/usb/typec_dp.h>
+ #include <linux/usb/typec_mux.h>
+@@ -66,6 +67,7 @@ struct fsa4480 {
+ 
+ 	u8 cur_enable;
+ 	bool swap_sbu_lanes;
++	bool hl5280;
+ };
+ 
+ static const struct regmap_config fsa4480_regmap_config = {
+@@ -119,6 +121,9 @@ static int fsa4480_set(struct fsa4480 *fsa)
+ 	} else
+ 		return -EOPNOTSUPP;
+ 
++	if (fsa->hl5280 && (enable & FSA4480_ENABLE_AGND))
++		enable |= FSA4480_ENABLE_SENSE | FSA4480_ENABLE_MIC;
++
+ 	if (fsa->cur_enable & FSA4480_ENABLE_SBU) {
+ 		/* Disable SBU output while re-configuring the switch */
+ 		regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE,
+@@ -128,13 +133,27 @@ static int fsa4480_set(struct fsa4480 *fsa)
+ 		usleep_range(35, 1000);
+ 	}
+ 
+-	regmap_write(fsa->regmap, FSA4480_SWITCH_SELECT, sel);
+-	regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE, enable);
++	if (fsa->hl5280) {
++		/*
++		 * HL5280 requires the switch to be disabled before changing the
++		 * selection and at least 50 us before it is enabled again.
++		 */
++		regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE,
++			     FSA4480_ENABLE_DEVICE);
++		regmap_write(fsa->regmap, FSA4480_SWITCH_SELECT, sel);
++		usleep_range(50, 100);
++		regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE, enable);
++	} else {
++		regmap_write(fsa->regmap, FSA4480_SWITCH_SELECT, sel);
++		regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE, enable);
++	}
+ 
+ 	/* Start AUDIO JACK DETECTION to setup MIC, AGND & Sense muxes */
+-	if (enable & FSA4480_ENABLE_AGND)
++	if (enable & FSA4480_ENABLE_AGND) {
+ 		regmap_write(fsa->regmap, FSA4480_FUNCTION_ENABLE,
++			     fsa->hl5280 ? 0x09 :
+ 			     FSA4480_ENABLE_AUTO_JACK_DETECT);
++	}
+ 
+ 	if (enable & FSA4480_ENABLE_SBU) {
+ 		/* 15us to allow the SBU switch to turn on again */
+@@ -264,6 +283,7 @@ static int fsa4480_probe(struct i2c_client *client)
+ 		return -ENOMEM;
+ 
+ 	fsa->client = client;
++	fsa->hl5280 = device_is_compatible(dev, "mediatek,hl5280");
+ 	mutex_init(&fsa->lock);
+ 
+ 	ret = fsa4480_parse_data_lanes_mapping(fsa);
+@@ -343,6 +363,7 @@ MODULE_DEVICE_TABLE(i2c, fsa4480_table);
+ 
+ static const struct of_device_id fsa4480_of_table[] = {
+ 	{ .compatible = "fcs,fsa4480" },
++	{ .compatible = "mediatek,hl5280" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, fsa4480_of_table);
+diff --git a/drivers/usb/typec/tcpm/Kconfig b/drivers/usb/typec/tcpm/Kconfig
+index 00baa75..159cee6 100644
+--- a/drivers/usb/typec/tcpm/Kconfig
++++ b/drivers/usb/typec/tcpm/Kconfig
+@@ -46,6 +46,16 @@ config TYPEC_TCPCI_MT6370
+ 	  This driver can also be built as a module. The module
+ 	  will be called "tcpci_mt6370".
+ 
++config TYPEC_TCPCI_MT6375
++	tristate "MediaTek MT6375 Type-C driver"
++	depends on MFD_MT6375
++	help
++	  MediaTek MT6375 is a companion PMIC with an integrated TCPCI-like
++	  USB Type-C controller.
++
++	  This driver can also be built as a module. The module will be called
++	  "tcpci_mt6375".
++
+ config TYPEC_TCPCI_MAXIM
+ 	tristate "Maxim TCPCI based Type-C chip driver"
+ 	help
+diff --git a/drivers/usb/typec/tcpm/Makefile b/drivers/usb/typec/tcpm/Makefile
+index 7a8cad0..860dd95 100644
+--- a/drivers/usb/typec/tcpm/Makefile
++++ b/drivers/usb/typec/tcpm/Makefile
+@@ -7,6 +7,7 @@ obj-$(CONFIG_TYPEC_TCPCI)		+= tcpci.o
+ obj-$(CONFIG_TYPEC_RT1711H)		+= tcpci_rt1711h.o
+ obj-$(CONFIG_TYPEC_MT6360)		+= tcpci_mt6360.o
+ obj-$(CONFIG_TYPEC_TCPCI_MT6370)	+= tcpci_mt6370.o
++obj-$(CONFIG_TYPEC_TCPCI_MT6375)	+= tcpci_mt6375.o
+ obj-$(CONFIG_TYPEC_TCPCI_MAXIM)		+= tcpci_maxim.o
+ tcpci_maxim-y				+= tcpci_maxim_core.o maxim_contaminant.o
+ obj-$(CONFIG_TYPEC_QCOM_PMIC)		+= qcom/
+diff --git a/drivers/usb/typec/tcpm/tcpci_mt6375.c b/drivers/usb/typec/tcpm/tcpci_mt6375.c
+new file mode 100644
+index 0000000..813d057
+--- /dev/null
++++ b/drivers/usb/typec/tcpm/tcpci_mt6375.c
+@@ -0,0 +1,265 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT6375 USB Type-C Port Controller Interface driver.
++ */
++
++#include <linux/bits.h>
++#include <linux/interrupt.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/pm_wakeirq.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++#include <linux/usb/tcpci.h>
++#include <linux/usb/tcpm.h>
++
++#define MT6375_TCPC_REG(reg)		(reg)
++
++#define MT6375_VENDOR_ID		0x29cf
++#define MT6375_PRODUCT_ID		0x6375
++
++#define MT6375_REG_PHYCTRL1		0x80
++#define MT6375_REG_PHYCTRL2		0x81
++#define MT6375_REG_PHYCTRL3		0x82
++#define MT6375_REG_PHYCTRL7		0x86
++#define MT6375_REG_SYSCTRL1		0x8f
++#define MT6375_REG_PHYCTRL9		0xac
++#define MT6375_REG_TCPCCTRL1		0xb1
++#define MT6375_REG_TCPCCTRL2		0xb2
++#define MT6375_REG_TCPCCTRL3		0xb3
++#define MT6375_REG_HILOCTRL9		0xc8
++
++#define MT6375_AUTOIDLE_MASK		BIT(3)
++#define MT6375_NORMAL_RP_DUTY		308
++
++struct mt6375_tcpc {
++	struct device *dev;
++	struct regmap *parent_regmap;
++	struct regmap *tcpc_regmap;
++	struct regulator *vbus;
++	struct tcpci *tcpci;
++	struct tcpci_data tcpci_data;
++	bool src_en;
++};
++
++static int mt6375_tcpc_regmap_write(void *context, const void *data,
++				    size_t count)
++{
++	struct mt6375_tcpc *tcpc = context;
++	const u8 *buf = data;
++
++	if (count < 2)
++		return -EINVAL;
++
++	return regmap_raw_write(tcpc->parent_regmap, MT6375_TCPC_REG(buf[0]),
++				buf + 1, count - 1);
++}
++
++static int mt6375_tcpc_regmap_read(void *context, const void *reg_buf,
++				   size_t reg_size, void *val_buf,
++				   size_t val_size)
++{
++	struct mt6375_tcpc *tcpc = context;
++	const u8 *reg = reg_buf;
++
++	if (reg_size != 1)
++		return -EINVAL;
++
++	return regmap_raw_read(tcpc->parent_regmap, MT6375_TCPC_REG(reg[0]),
++			       val_buf, val_size);
++}
++
++static const struct regmap_bus mt6375_tcpc_regmap_bus = {
++	.write = mt6375_tcpc_regmap_write,
++	.read = mt6375_tcpc_regmap_read,
++};
++
++static const struct regmap_config mt6375_tcpc_regmap_config = {
++	.reg_bits = 8,
++	.val_bits = 8,
++	.max_register = 0xff,
++};
++
++static int mt6375_tcpc_init(struct tcpci *tcpci, struct tcpci_data *data)
++{
++	static const struct reg_sequence init[] = {
++		REG_SEQ(MT6375_REG_TCPCCTRL1, 0x0a, 0),
++		REG_SEQ(MT6375_REG_TCPCCTRL2, 0x00, 0),
++		REG_SEQ(MT6375_REG_PHYCTRL1, 0x74, 0),
++		REG_SEQ(MT6375_REG_PHYCTRL2, 0x3a, 0),
++		REG_SEQ(MT6375_REG_PHYCTRL3, 0x82, 0),
++		REG_SEQ(MT6375_REG_PHYCTRL7, 0x36, 0),
++		REG_SEQ(MT6375_REG_PHYCTRL9, 0x3c, 0),
++		REG_SEQ(MT6375_REG_HILOCTRL9, 0xaa, 0),
++		REG_SEQ(MT6375_REG_SYSCTRL1, 0xb8, 1000),
++	};
++	u8 duty[] = {
++		MT6375_NORMAL_RP_DUTY & 0xff,
++		MT6375_NORMAL_RP_DUTY >> 8,
++	};
++	int ret;
++
++	ret = regmap_register_patch(data->regmap, init, ARRAY_SIZE(init));
++	if (ret)
++		return ret;
++
++	return regmap_raw_write(data->regmap, MT6375_REG_TCPCCTRL3, duty,
++				sizeof(duty));
++}
++
++static int mt6375_tcpc_set_vconn(struct tcpci *tcpci, struct tcpci_data *data,
++				 bool enable)
++{
++	return regmap_update_bits(data->regmap, MT6375_REG_SYSCTRL1,
++				  MT6375_AUTOIDLE_MASK,
++				  enable ? 0 : MT6375_AUTOIDLE_MASK);
++}
++
++static int mt6375_tcpc_set_vbus(struct tcpci *tcpci, struct tcpci_data *data,
++				bool source, bool sink)
++{
++	struct mt6375_tcpc *tcpc = container_of(data, struct mt6375_tcpc,
++						tcpci_data);
++	int ret;
++
++	if (tcpc->src_en == source)
++		return 0;
++
++	if (source)
++		ret = regulator_enable(tcpc->vbus);
++	else
++		ret = regulator_disable(tcpc->vbus);
++
++	if (!ret)
++		tcpc->src_en = source;
++
++	return ret;
++}
++
++static irqreturn_t mt6375_tcpc_irq(int irq, void *data)
++{
++	struct mt6375_tcpc *tcpc = data;
++
++	return tcpci_irq(tcpc->tcpci);
++}
++
++static int mt6375_tcpc_check_revision(struct mt6375_tcpc *tcpc)
++{
++	u16 val;
++	int ret;
++
++	ret = regmap_raw_read(tcpc->tcpc_regmap, TCPC_VENDOR_ID, &val,
++			      sizeof(val));
++	if (ret)
++		return ret;
++	if (val != MT6375_VENDOR_ID)
++		return dev_err_probe(tcpc->dev, -ENODEV,
++				     "unexpected vendor id 0x%04x\n", val);
++
++	ret = regmap_raw_read(tcpc->tcpc_regmap, TCPC_PRODUCT_ID, &val,
++			      sizeof(val));
++	if (ret)
++		return ret;
++	if (val != MT6375_PRODUCT_ID)
++		return dev_err_probe(tcpc->dev, -ENODEV,
++				     "unexpected product id 0x%04x\n", val);
++
++	ret = regmap_raw_read(tcpc->tcpc_regmap, TCPC_BCD_DEV, &val,
++			      sizeof(val));
++	if (ret)
++		return ret;
++
++	dev_info(tcpc->dev, "MT6375 TCPC device id 0x%04x\n", val);
++	return 0;
++}
++
++static void mt6375_tcpc_unregister(void *data)
++{
++	tcpci_unregister_port(data);
++}
++
++static int mt6375_tcpc_probe(struct platform_device *pdev)
++{
++	struct mt6375_tcpc *tcpc;
++	struct device *dev = &pdev->dev;
++	int irq;
++	int ret;
++
++	tcpc = devm_kzalloc(dev, sizeof(*tcpc), GFP_KERNEL);
++	if (!tcpc)
++		return -ENOMEM;
++
++	tcpc->dev = dev;
++	tcpc->parent_regmap = dev_get_regmap(dev->parent, NULL);
++	if (!tcpc->parent_regmap)
++		return dev_err_probe(dev, -ENODEV, "missing parent regmap\n");
++
++	tcpc->tcpc_regmap = devm_regmap_init(dev, &mt6375_tcpc_regmap_bus,
++					     tcpc, &mt6375_tcpc_regmap_config);
++	if (IS_ERR(tcpc->tcpc_regmap))
++		return PTR_ERR(tcpc->tcpc_regmap);
++
++	ret = mt6375_tcpc_check_revision(tcpc);
++	if (ret)
++		return ret;
++
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++
++	tcpc->tcpci_data.regmap = tcpc->tcpc_regmap;
++	tcpc->tcpci_data.auto_discharge_disconnect = 1;
++	tcpc->tcpci_data.init = mt6375_tcpc_init;
++	tcpc->tcpci_data.set_vconn = mt6375_tcpc_set_vconn;
++
++	tcpc->vbus = devm_regulator_get_optional(dev, "vbus");
++	if (!IS_ERR(tcpc->vbus))
++		tcpc->tcpci_data.set_vbus = mt6375_tcpc_set_vbus;
++
++	tcpc->tcpci = tcpci_register_port(dev, &tcpc->tcpci_data);
++	if (IS_ERR(tcpc->tcpci))
++		return dev_err_probe(dev, PTR_ERR(tcpc->tcpci),
++				     "failed to register TCPM port\n");
++
++	ret = devm_add_action_or_reset(dev, mt6375_tcpc_unregister,
++				       tcpc->tcpci);
++	if (ret)
++		return ret;
++
++	ret = devm_request_threaded_irq(dev, irq, NULL, mt6375_tcpc_irq,
++					IRQF_ONESHOT, dev_name(dev), tcpc);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to request IRQ\n");
++
++	device_init_wakeup(dev, true);
++	dev_pm_set_wake_irq(dev, irq);
++
++	return 0;
++}
++
++static void mt6375_tcpc_remove(struct platform_device *pdev)
++{
++	dev_pm_clear_wake_irq(&pdev->dev);
++	device_init_wakeup(&pdev->dev, false);
++}
++
++static const struct of_device_id mt6375_tcpc_of_match[] = {
++	{ .compatible = "mediatek,mt6375-tcpc" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6375_tcpc_of_match);
++
++static struct platform_driver mt6375_tcpc_driver = {
++	.driver = {
++		.name = "mt6375-tcpc",
++		.of_match_table = mt6375_tcpc_of_match,
++	},
++	.probe = mt6375_tcpc_probe,
++	.remove = mt6375_tcpc_remove,
++};
++module_platform_driver(mt6375_tcpc_driver);
++
++MODULE_DESCRIPTION("MediaTek MT6375 USB Type-C Port Controller Interface driver");
++MODULE_LICENSE("GPL");

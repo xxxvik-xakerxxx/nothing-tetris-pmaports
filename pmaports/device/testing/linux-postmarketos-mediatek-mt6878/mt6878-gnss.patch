@@ -1,0 +1,42 @@
+Subject: [PATCH] mt6878: consolidate Tetris gnss support
+
+Describe the GNSS transport without unverified LNA pins.
+---
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+index 67b560a..b47207d 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -480,6 +480,32 @@
+ 		status = "okay";
+ 	};
+ 
++	gps: gnss@18c00000 {
++		compatible = "mediatek,mt6878-gps";
++		reg = <0 0x18c00000 0 0x100000>,
++		      <0 0x18000000 0 0x100000>,
++		      <0 0x1c000000 0 0x4>,
++		      <0 0x1c013058 0 0x4>,
++		      <0 0x1c013060 0 0x4>,
++		      <0 0x1c0130f8 0 0x28>;
++		reg-names = "conn_gps_base", "conn_infra_base",
++			    "status_dummy_cr", "tia2_gps_on", "tia2_gps_rc_sel",
++			    "tia2_gps_debug";
++		interrupts = <GIC_SPI 379 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 380 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 381 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 382 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 383 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 389 IRQ_TYPE_LEVEL_HIGH 0>,
++			     <GIC_SPI 129 IRQ_TYPE_LEVEL_HIGH 0>;
++		emi-connac-ver = <2>;
++		emi-addr = <0>;
++		emi-size = <0x100000>;
++		emi-alignment = <0x100000>;
++		emi-max-addr = <0xc0000000>;
++		b13b14-status-addr = <0x1c000008>;
++		status = "okay";
++	};
+ };
+ 
+ &mmc1 {

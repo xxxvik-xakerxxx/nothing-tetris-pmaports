@@ -1,0 +1,4862 @@
+Subject: [PATCH] mt6878: consolidate Tetris camera support
+
+Add the camera clock, IMX882, PD9302A and SENINF sources plus disabled board wiring.
+---
+
+diff --git a/Documentation/devicetree/bindings/clock/mediatek,mt6878-camera-clock.yaml b/Documentation/devicetree/bindings/clock/mediatek,mt6878-camera-clock.yaml
+new file mode 100644
+index 0000000..b867945
+--- /dev/null
++++ b/Documentation/devicetree/bindings/clock/mediatek,mt6878-camera-clock.yaml
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/clock/mediatek,mt6878-camera-clock.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT6878 camera clock controller
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  The MT6878 camera main clock controller provides gates for the camera
++  interconnect, SENINF and CAMSV blocks. Other camera clock banks are not
++  described by this binding.
++
++properties:
++  compatible:
++    const: mediatek,mt6878-camsys
++
++  reg:
++    maxItems: 1
++
++  '#clock-cells':
++    const: 1
++
++required:
++  - compatible
++  - reg
++  - '#clock-cells'
++
++additionalProperties: false
++
++examples:
++  - |
++    clock-controller@1a000000 {
++        compatible = "mediatek,mt6878-camsys";
++        reg = <0x1a000000 0x1000>;
++        #clock-cells = <1>;
++    };
++...
+diff --git a/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-identity.yaml b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-identity.yaml
+new file mode 100644
+index 0000000..928e167
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-identity.yaml
+@@ -0,0 +1,94 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/nothing,tetris-imx882-identity.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Nothing Tetris IMX882 identity probe
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  Identity-only description of the main IMX882 camera sensor on Nothing
++  Tetris. This binding is limited to a bounded physical ID read and does not
++  describe a media graph or streaming interface.
++
++properties:
++  compatible:
++    const: nothing,tetris-imx882-identity
++
++  reg:
++    maxItems: 1
++
++  clocks:
++    items:
++      - description: CAMTG2 selector and gate
++      - description: UVPLL192M_D8 source, already at 24 MHz
++
++  clock-names:
++    items:
++      - const: xclk
++      - const: xclk-source
++
++  clock-frequency:
++    const: 24000000
++
++  afvdd-supply:
++    description: 2.8 V autofocus supply
++
++  avdd-supply:
++    description: 2.8 V analog supply
++
++  dvdd-supply:
++    description: 1.2 V digital core supply
++
++  dovdd-supply:
++    description: 1.8 V digital I/O supply
++
++  reset-gpios:
++    maxItems: 1
++
++  pinctrl-names:
++    items:
++      - const: mclk-off
++      - const: mclk-4ma
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - clock-names
++  - clock-frequency
++  - afvdd-supply
++  - avdd-supply
++  - dvdd-supply
++  - dovdd-supply
++  - reset-gpios
++  - pinctrl-names
++
++additionalProperties: false
++
++examples:
++  - |
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        camera@1a {
++            compatible = "nothing,tetris-imx882-identity";
++            reg = <0x1a>;
++            clocks = <&camera_clk 0>, <&camera_clk 1>;
++            clock-names = "xclk", "xclk-source";
++            clock-frequency = <24000000>;
++            afvdd-supply = <&camera_afvdd>;
++            avdd-supply = <&camera_avdd>;
++            dvdd-supply = <&camera_dvdd>;
++            dovdd-supply = <&camera_dovdd>;
++            reset-gpios = <&gpio 25 1>;
++            pinctrl-names = "mclk-off", "mclk-4ma";
++            pinctrl-0 = <&camera_mclk_off>;
++            pinctrl-1 = <&camera_mclk_4ma>;
++        };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
+new file mode 100644
+index 0000000..858009d
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
+@@ -0,0 +1,79 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/nothing,tetris-imx882-stream.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Nothing Tetris IMX882 C-PHY streaming candidate
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description: |
++  Explicit main-module streaming candidate, not an identity probe or an
++  automatic board activation. Board integration must establish module
++  supplier, reset polarity, owned power and an MT6878 capture receiver.
++  Normal binned modes emit RAW10 and PDAF on virtual channel zero.
++
++properties:
++  compatible:
++    const: nothing,tetris-imx882-stream
++  reg:
++    maxItems: 1
++  clocks:
++    maxItems: 1
++  clock-names:
++    const: xclk
++  clock-frequency:
++    const: 24000000
++  afvdd-supply:
++    description: Autofocus supply, 2.8 V
++  avdd-supply:
++    description: Analog supply, 2.8 V
++  dvdd-supply:
++    description: Digital core supply, 1.2 V
++  dovdd-supply:
++    description: Digital I/O supply, 1.8 V
++  reset-gpios:
++    description: Active-low reset, logical assertion holds the sensor in reset
++    maxItems: 1
++  pinctrl-names:
++    items:
++      - const: mclk-off
++      - const: mclk-4ma
++  port:
++    $ref: /schemas/graph.yaml#/$defs/port-base
++    unevaluatedProperties: false
++    properties:
++      endpoint:
++        $ref: /schemas/media/video-interfaces.yaml#
++        unevaluatedProperties: false
++        properties:
++          bus-type:
++            const: 1
++          data-lanes:
++            items:
++              - const: 0
++              - const: 1
++              - const: 2
++        required:
++          - bus-type
++          - data-lanes
++          - remote-endpoint
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - clock-names
++  - clock-frequency
++  - afvdd-supply
++  - avdd-supply
++  - dvdd-supply
++  - dovdd-supply
++  - reset-gpios
++  - pinctrl-names
++  - port
++
++additionalProperties: false
++...
+diff --git a/Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml b/Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml
+new file mode 100644
+index 0000000..6e4b975
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml
+@@ -0,0 +1,39 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/puya,pd9302a.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Puya Semiconductor PD9302A voice coil lens actuator
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description:
++  The PD9302A is a 10-bit voice coil motor camera lens actuator controlled
++  over I2C.
++
++properties:
++  compatible:
++    const: puya,pd9302a
++
++  reg:
++    maxItems: 1
++
++  vin-supply:
++    description: Actuator motor supply
++
++  vdd-supply:
++    description: Digital and I/O supply
++
++required:
++  - compatible
++  - reg
++  - vin-supply
++  - vdd-supply
++
++additionalProperties: false
++
++examples:
++  - |
++    i2c {
+diff --git a/MAINTAINERS b/MAINTAINERS
+index 8014b9f..52bbd39 100644
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -21788,6 +21788,13 @@ L:	linux-wireless@vger.kernel.org
+ S:	Supported
+ F:	drivers/net/wireless/purelifi/
+ 
++PUYA PD9302A LENS VOICE COIL DRIVER
++M:	xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++L:	linux-media@vger.kernel.org
++S:	Maintained
++F:	Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml
++F:	drivers/media/i2c/pd9302a.c
++
+ PVRUSB2 VIDEO4LINUX DRIVER
+ M:	Mike Isely <isely@pobox.com>
+ L:	pvrusb2@isely.net	(subscribers-only)
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+index b47207d..c39149b 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -100,6 +100,45 @@
+ 		source-supply = <&mt6375_typec>;
+ 	};
+ 
++	camera_main_afvdd: regulator-camera-main-afvdd {
++		compatible = "regulator-fixed";
++		regulator-name = "camera-main-afvdd";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		gpio = <&pio 1 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		status = "disabled";
++	};
++
++	camera_main_avdd: regulator-camera-main-avdd {
++		compatible = "regulator-fixed";
++		regulator-name = "camera-main-avdd";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		gpio = <&pio 22 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		status = "disabled";
++	};
++
++	camera_main_dvdd: regulator-camera-main-dvdd {
++		compatible = "regulator-fixed";
++		regulator-name = "camera-main-dvdd";
++		regulator-min-microvolt = <1200000>;
++		regulator-max-microvolt = <1200000>;
++		gpio = <&pio 21 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		status = "disabled";
++	};
++
++	camera_main_dovdd: regulator-camera-main-dovdd {
++		compatible = "regulator-fixed";
++		regulator-name = "camera-main-dovdd";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		gpio = <&pio 23 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		status = "disabled";
++	};
+ };
+ 
+ &i2c2 {
+@@ -233,6 +272,29 @@
+ 	};
+ };
+ 
++&i2c8 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	camera@1a {
++		compatible = "nothing,tetris-imx882-identity";
++		reg = <0x1a>;
++		clocks = <&topckgen CLK_TOP_CAMTG2_SEL>,
++			 <&topckgen CLK_TOP_UVPLL192M_D8>;
++		clock-names = "xclk", "xclk-source";
++		clock-frequency = <24000000>;
++		afvdd-supply = <&camera_main_afvdd>;
++		avdd-supply = <&camera_main_avdd>;
++		dvdd-supply = <&camera_main_dvdd>;
++		dovdd-supply = <&camera_main_dovdd>;
++		reset-gpios = <&pio 25 GPIO_ACTIVE_LOW>;
++		pinctrl-names = "mclk-off", "mclk-4ma";
++		pinctrl-0 = <&camera_main_mclk_off>;
++		pinctrl-1 = <&camera_main_mclk_4ma>;
++		status = "disabled";
++	};
++};
++
+ &i2c5 {
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+@@ -529,6 +591,21 @@
+ };
+ 
+ &pio {
++	camera_main_mclk_off: camera-main-mclk-off {
++		pins {
++			pinmux = <PINMUX_GPIO93__FUNC_GPIO93>;
++			drive-strength = <4>;
++			output-low;
++		};
++	};
++
++	camera_main_mclk_4ma: camera-main-mclk-4ma {
++		pins {
++			pinmux = <PINMUX_GPIO93__FUNC_CMMCLK1>;
++			drive-strength = <4>;
++		};
++	};
++
+ 	aud_clk_mosi_off: aud-clk-mosi-off {
+ 		pins {
+ 			pinmux = <PINMUX_GPIO164__FUNC_GPIO164>;
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+index 9bf9022..62eed42 100644
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -381,6 +381,16 @@ config COMMON_CLK_MT6878
+ 	help
+ 	  This driver supports MediaTek MT6878 basic clocks.
+ 
++config COMMON_CLK_MT6878_CAM
++	tristate "Clock driver for MediaTek MT6878 camera main system"
++	depends on COMMON_CLK_MT6878
++	help
++	  This driver supports the main camera clock gates on MediaTek MT6878.
++	  The provider covers the interconnect, SENINF and CAMSV gates in the
++	  CAMSYS_MAIN register block. It does not cover RAW, YUV, MRAW, CCU or
++	  camera power domains. Hardware remains idle without a device-tree node
++	  and consumer drivers.
++
+ config COMMON_CLK_MT7622
+ 	tristate "Clock driver for MediaTek MT7622"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+diff --git a/drivers/clk/mediatek/clk-mt6878-cam.c b/drivers/clk/mediatek/clk-mt6878-cam.c
+new file mode 100644
+index 0000000..2ad9b92
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt6878-cam.c
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2023 MediaTek Inc.
++ * Author: Chuan-wen Chen <chuan-wen.chen@mediatek.com>
++ */
++
++#include <dt-bindings/clock/mediatek,mt6878-clock.h>
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++static const struct mtk_gate_regs cam_m0_cg_regs = {
++	.set_ofs = 0x4,
++	.clr_ofs = 0x8,
++	.sta_ofs = 0x0,
++};
++
++static const struct mtk_gate_regs cam_m1_cg_regs = {
++	.set_ofs = 0x50,
++	.clr_ofs = 0x54,
++	.sta_ofs = 0x4c,
++};
++
++#define GATE_CAM_M0(_id, _name, _parent, _shift) \
++	GATE_MTK(_id, _name, _parent, &cam_m0_cg_regs, _shift, \
++		 &mtk_clk_gate_ops_setclr)
++
++#define GATE_CAM_M1(_id, _name, _parent, _shift) \
++	GATE_MTK(_id, _name, _parent, &cam_m1_cg_regs, _shift, \
++		 &mtk_clk_gate_ops_setclr)
++
++static const struct mtk_gate cam_main_clks[] = {
++	GATE_CAM_M0(CLK_CAM_MAIN_LARB13, "cam_main_larb13", "cam_sel", 0),
++	GATE_CAM_M0(CLK_CAM_MAIN_LARB14, "cam_main_larb14", "cam_sel", 1),
++	GATE_CAM_M0(CLK_CAM_MAIN_LARB29, "cam_main_larb29", "cam_sel", 3),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM, "cam_main_cam", "cam_sel", 4),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM_SUBA, "cam_main_cam_suba", "cam_sel", 5),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM_SUBB, "cam_main_cam_subb", "cam_sel", 6),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM_MRAW, "cam_main_cam_mraw", "cam_sel", 8),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAMTG, "cam_main_camtg", "camtm_sel", 9),
++	GATE_CAM_M0(CLK_CAM_MAIN_SENINF, "cam_main_seninf", "cam_sel", 10),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAMSV_TOP, "cam_main_camsv", "cam_sel", 11),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM2MM0_GALS, "cam_main_cam2mm0_gals",
++		    "cam_sel", 16),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM2MM1_GALS, "cam_main_cam2mm1_gals",
++		    "cam_sel", 17),
++	GATE_CAM_M0(CLK_CAM_MAIN_CCUSYS, "cam_main_ccusys", "ccusys_sel", 20),
++	GATE_CAM_M0(CLK_CAM_MAIN_CAM_ASG, "cam_main_cam_asg", "cam_sel", 27),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_A_CON_1, "cam_main_camsv_a_con_1",
++		    "cam_sel", 0),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_B_CON_1, "cam_main_camsv_b_con_1",
++		    "cam_sel", 1),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_C_CON_1, "cam_main_camsv_c_con_1",
++		    "cam_sel", 2),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_D_CON_1, "cam_main_camsv_d_con_1",
++		    "cam_sel", 3),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_E_CON_1, "cam_main_camsv_e_con_1",
++		    "cam_sel", 4),
++	GATE_CAM_M1(CLK_CAM_MAIN_CAMSV_CON_1, "cam_main_camsv_con_1",
++		    "cam_sel", 5),
++};
++
++static const struct mtk_clk_desc cam_main_desc = {
++	.clks = cam_main_clks,
++	.num_clks = ARRAY_SIZE(cam_main_clks),
++};
++
++static const struct of_device_id of_match_clk_mt6878_cam[] = {
++	{ .compatible = "mediatek,mt6878-camsys", .data = &cam_main_desc },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt6878_cam);
++
++static struct platform_driver clk_mt6878_cam_drv = {
++	.probe = mtk_clk_simple_probe,
++	.remove = mtk_clk_simple_remove,
++	.driver = {
++		.name = "clk-mt6878-cam",
++		.of_match_table = of_match_clk_mt6878_cam,
++	},
++};
++module_platform_driver(clk_mt6878_cam_drv);
++
++MODULE_DESCRIPTION("MediaTek MT6878 camera main clocks driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 5d173e0..e0cb0f5 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -845,6 +845,26 @@ config VIDEO_VGXY61
+ 	  This is a Video4Linux2 sensor driver for the ST VGXY61
+ 	  camera sensor.
+ 
++config VIDEO_IMX882_IDENTITY
++	tristate "Nothing Tetris IMX882 identity probe"
++	depends on I2C && OF && GPIOLIB && COMMON_CLK && REGULATOR && PINCTRL
++	help
++	  Build a bounded identity-only probe for the main IMX882 sensor on
++	  Nothing Tetris. The driver powers the sensor only long enough to read
++	  its physical ID, never initializes or streams it, and is intended for
++	  explicitly selected bring-up device trees only.
++
++config VIDEO_IMX882_TETRIS
++	tristate "Nothing Tetris IMX882 V4L2 streaming candidate"
++	depends on I2C && OF && GPIOLIB && COMMON_CLK && REGULATOR && PINCTRL
++	depends on VIDEO_DEV && MEDIA_CONTROLLER
++	select V4L2_FWNODE
++	help
++	  Unenabled C-PHY sensor candidate. Requires explicit board power
++	  ownership and a compatible receiver. Does not enable any DT nodes.
++	  Supports binned 30 fps modes and standard exposure/gain controls.
++	  Per-unit calibration and receiver DMA bring-up are separate tasks.
++
+ source "drivers/media/i2c/ccs/Kconfig"
+ source "drivers/media/i2c/et8ek8/Kconfig"
+ 
+@@ -926,6 +946,14 @@ config VIDEO_DW9807_VCM
+ 	  capability. This is designed for linear control of
+ 	  voice coil motors, controlled via I2C serial interface.
+ 
++config VIDEO_PD9302A
++	tristate "PD9302A lens voice coil support"
++	help
++	  This is a driver for the Puya Semiconductor PD9302A camera lens
++	  voice coil. The device provides a 10-bit position control and is
++	  controlled over I2C. This option is intentionally disabled unless
++	  selected by a platform with complete regulator descriptions.
++
+ endif
+ 
+ menu "Flash devices"
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index e45359e..b7fb43c 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -126,6 +126,9 @@ obj-$(CONFIG_VIDEO_OV9734) += ov9734.o
+ obj-$(CONFIG_VIDEO_RDACM20) += rdacm20.o
+ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+ obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
++obj-$(CONFIG_VIDEO_IMX882_IDENTITY) += imx882-identity.o
++obj-$(CONFIG_VIDEO_IMX882_TETRIS) += imx882-tetris-stream.o
++obj-$(CONFIG_VIDEO_PD9302A) += pd9302a.o
+ obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
+ obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
+diff --git a/drivers/media/i2c/imx882-identity.c b/drivers/media/i2c/imx882-identity.c
+new file mode 100644
+index 0000000..2f9e3d7
+--- /dev/null
++++ b/drivers/media/i2c/imx882-identity.c
+@@ -0,0 +1,374 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Bounded IMX882 identity probe for Nothing Tetris.
++ *
++ * This is deliberately not a V4L2 sensor driver. It implements only the
++ * board power sequence and physical ID read needed before camera streaming
++ * infrastructure is available.
++ */
++
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/kernel.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++
++#define IMX882_REG_CHIP_ID_HIGH		0x0016
++#define IMX882_REG_CHIP_ID_LOW		0x0017
++#define IMX882_CHIP_ID			0x8202
++#define IMX882_XCLK_RATE		24000000
++
++enum imx882_supply_id {
++	IMX882_SUPPLY_AFVDD,
++	IMX882_SUPPLY_AVDD,
++	IMX882_SUPPLY_DVDD,
++	IMX882_SUPPLY_DOVDD,
++	IMX882_NUM_SUPPLIES,
++};
++
++static const char * const imx882_supply_names[IMX882_NUM_SUPPLIES] = {
++	[IMX882_SUPPLY_AFVDD] = "afvdd",
++	[IMX882_SUPPLY_AVDD] = "avdd",
++	[IMX882_SUPPLY_DVDD] = "dvdd",
++	[IMX882_SUPPLY_DOVDD] = "dovdd",
++};
++
++static const int imx882_supply_uv[IMX882_NUM_SUPPLIES] = {
++	[IMX882_SUPPLY_AFVDD] = 2800000,
++	[IMX882_SUPPLY_AVDD] = 2800000,
++	[IMX882_SUPPLY_DVDD] = 1200000,
++	[IMX882_SUPPLY_DOVDD] = 1800000,
++};
++
++struct imx882_identity {
++	struct clk *xclk;
++	struct clk *xclk_source;
++	struct gpio_desc *reset;
++	struct pinctrl *pinctrl;
++	struct pinctrl_state *mclk_4ma;
++	struct pinctrl_state *mclk_off;
++	struct regulator_bulk_data supplies[IMX882_NUM_SUPPLIES];
++	bool rate_exclusive;
++	bool source_rate_exclusive;
++};
++
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Inserted into imx882-identity.c, using its existing resource owner. */
++
++static void imx882_mclk_release(struct imx882_identity *imx882)
++{
++	if (imx882->rate_exclusive) {
++		clk_rate_exclusive_put(imx882->xclk);
++		imx882->rate_exclusive = false;
++	}
++	if (imx882->source_rate_exclusive) {
++		clk_rate_exclusive_put(imx882->xclk_source);
++		imx882->source_rate_exclusive = false;
++	}
++}
++
++static int imx882_mclk_acquire(struct imx882_identity *imx882)
++{
++	int ret;
++
++	if (clk_is_match(imx882->xclk, imx882->xclk_source))
++		return -EINVAL;
++	ret = clk_rate_exclusive_get(imx882->xclk);
++	if (ret)
++		return ret;
++	imx882->rate_exclusive = true;
++	/* Do not reparent an output left running by another owner. */
++	if (__clk_is_enabled(imx882->xclk)) {
++		ret = -EBUSY;
++		goto release;
++	}
++	ret = clk_rate_exclusive_get(imx882->xclk_source);
++	if (ret)
++		goto release;
++	imx882->source_rate_exclusive = true;
++	/* B4.1 uses UVPLL192M_D8. Never tune the shared PLL to obtain 24 MHz. */
++	if (clk_get_rate(imx882->xclk_source) != IMX882_XCLK_RATE) {
++		ret = -ERANGE;
++		goto release;
++	}
++	ret = clk_set_parent(imx882->xclk, imx882->xclk_source);
++	if (ret)
++		goto release;
++	if (!clk_is_match(clk_get_parent(imx882->xclk), imx882->xclk_source) ||
++	    clk_get_rate(imx882->xclk) != IMX882_XCLK_RATE) {
++		ret = -EIO;
++		goto release;
++	}
++	return 0;
++
++release:
++	imx882_mclk_release(imx882);
++	return ret;
++}
++
++static int imx882_read_reg(struct i2c_client *client, u16 reg, u8 *value)
++{
++	u8 address[] = { reg >> 8, reg & 0xff };
++	struct i2c_msg messages[] = {
++		{
++			.addr = client->addr,
++			.flags = 0,
++			.len = sizeof(address),
++			.buf = address,
++		},
++		{
++			.addr = client->addr,
++			.flags = I2C_M_RD,
++			.len = sizeof(*value),
++			.buf = value,
++		},
++	};
++	int ret;
++
++	ret = i2c_transfer(client->adapter, messages, ARRAY_SIZE(messages));
++	if (ret < 0)
++		return ret;
++	if (ret != ARRAY_SIZE(messages))
++		return -EIO;
++
++	return 0;
++}
++
++static int imx882_enable_supply(struct imx882_identity *imx882,
++				int supply)
++{
++	int ret;
++
++	ret = regulator_set_voltage(imx882->supplies[supply].consumer,
++				    imx882_supply_uv[supply],
++				    imx882_supply_uv[supply]);
++	if (ret)
++		return ret;
++
++	return regulator_enable(imx882->supplies[supply].consumer);
++}
++
++static int imx882_disable_supply(struct imx882_identity *imx882,
++				  int supply)
++{
++	return regulator_disable(imx882->supplies[supply].consumer);
++}
++
++static int imx882_power_off(struct imx882_identity *imx882,
++			     unsigned long enabled_supplies, bool clock_enabled)
++{
++	int ret, err, supply;
++
++	/* Descriptor values are logical; assert reset before removing power. */
++	gpiod_set_value_cansleep(imx882->reset, 1);
++
++	if (clock_enabled)
++		clk_disable_unprepare(imx882->xclk);
++	ret = pinctrl_select_state(imx882->pinctrl, imx882->mclk_off);
++
++	for (supply = IMX882_NUM_SUPPLIES - 1; supply >= 0; supply--) {
++		if (!(enabled_supplies & BIT(supply)))
++			continue;
++		err = imx882_disable_supply(imx882, supply);
++		if (!ret)
++			ret = err;
++	}
++	imx882_mclk_release(imx882);
++	return ret;
++}
++
++static int imx882_power_on(struct imx882_identity *imx882,
++			   unsigned long *enabled_supplies,
++			   bool *clock_enabled)
++{
++	int ret;
++
++	gpiod_set_value_cansleep(imx882->reset, 1);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_AFVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_AFVDD);
++	usleep_range(1000, 1100);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_AVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_AVDD);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_DVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_DVDD);
++	usleep_range(1000, 1100);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_DOVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_DOVDD);
++	usleep_range(1000, 1100);
++
++	ret = pinctrl_select_state(imx882->pinctrl, imx882->mclk_4ma);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(imx882->xclk);
++	if (ret)
++		return ret;
++	*clock_enabled = true;
++	usleep_range(5000, 5100);
++
++	gpiod_set_value_cansleep(imx882->reset, 0);
++	usleep_range(1000, 1100);
++
++	return 0;
++}
++
++static int imx882_identity_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct imx882_identity *imx882;
++	unsigned long enabled_supplies = 0;
++	bool clock_enabled = false;
++	u16 chip_id;
++	u8 id_high;
++	u8 id_low;
++	int ret;
++	int cleanup_ret;
++	u32 xclk_rate;
++	int i;
++
++	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -EOPNOTSUPP;
++	ret = device_property_read_u32(dev, "clock-frequency", &xclk_rate);
++	if (ret || xclk_rate != IMX882_XCLK_RATE)
++		return dev_err_probe(dev, -EINVAL, "requires explicit 24 MHz MCLK\n");
++
++	imx882 = devm_kzalloc(dev, sizeof(*imx882), GFP_KERNEL);
++	if (!imx882)
++		return -ENOMEM;
++
++	for (i = 0; i < IMX882_NUM_SUPPLIES; i++) {
++		char property[32];
++
++		snprintf(property, sizeof(property), "%s-supply", imx882_supply_names[i]);
++		if (!device_property_present(dev, property))
++			return dev_err_probe(dev, -EINVAL, "missing sensor supply reference\n");
++		imx882->supplies[i].supply = imx882_supply_names[i];
++	}
++
++	ret = devm_regulator_bulk_get(dev, IMX882_NUM_SUPPLIES,
++				      imx882->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get camera supplies\n");
++
++	imx882->xclk = devm_clk_get(dev, "xclk");
++	if (IS_ERR(imx882->xclk))
++		return dev_err_probe(dev, PTR_ERR(imx882->xclk),
++				     "failed to get xclk\n");
++
++	imx882->xclk_source = devm_clk_get(dev, "xclk-source");
++	if (IS_ERR(imx882->xclk_source))
++		return dev_err_probe(dev, PTR_ERR(imx882->xclk_source),
++				     "24 MHz MCLK source unavailable\n");
++
++	imx882->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(imx882->reset))
++		return dev_err_probe(dev, PTR_ERR(imx882->reset),
++				     "failed to get reset GPIO\n");
++
++	imx882->pinctrl = devm_pinctrl_get(dev);
++	if (IS_ERR(imx882->pinctrl))
++		return dev_err_probe(dev, PTR_ERR(imx882->pinctrl),
++				     "failed to get pinctrl\n");
++
++	imx882->mclk_4ma = pinctrl_lookup_state(imx882->pinctrl, "mclk-4ma");
++	if (IS_ERR(imx882->mclk_4ma))
++		return dev_err_probe(dev, PTR_ERR(imx882->mclk_4ma),
++				     "missing mclk-4ma pinctrl state\n");
++
++	imx882->mclk_off = pinctrl_lookup_state(imx882->pinctrl, "mclk-off");
++	if (IS_ERR(imx882->mclk_off))
++		return dev_err_probe(dev, PTR_ERR(imx882->mclk_off),
++				     "missing mclk-off pinctrl state\n");
++
++	if (!gpiod_is_active_low(imx882->reset))
++		return dev_err_probe(dev, -EINVAL, "reset must be active-low\n");
++	/* Normal references preserve shared DOVDD; reject an observed ON rail. */
++	for (i = 0; i < IMX882_NUM_SUPPLIES; i++) {
++		ret = regulator_is_enabled(imx882->supplies[i].consumer);
++		if (ret < 0)
++			return dev_err_probe(dev, ret, "sensor rail state unavailable\n");
++		if (ret)
++			return dev_err_probe(dev, -EBUSY, "sensor rail already enabled\n");
++	}
++	ret = imx882_mclk_acquire(imx882);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot acquire sensor MCLK\n");
++	ret = gpiod_direction_output(imx882->reset, 1);
++	if (ret) {
++		imx882_mclk_release(imx882);
++		return ret;
++	}
++
++	ret = imx882_power_on(imx882, &enabled_supplies, &clock_enabled);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to power sensor for identity read\n");
++		goto power_off;
++	}
++
++	ret = imx882_read_reg(client, IMX882_REG_CHIP_ID_HIGH, &id_high);
++	if (ret)
++		goto read_failed;
++
++	ret = imx882_read_reg(client, IMX882_REG_CHIP_ID_LOW, &id_low);
++	if (ret)
++		goto read_failed;
++
++	chip_id = (id_high << 8) | id_low;
++	if (chip_id != IMX882_CHIP_ID) {
++		dev_err(dev, "unexpected physical sensor ID %#06x\n", chip_id);
++		ret = -ENODEV;
++		goto power_off;
++	}
++
++	dev_info(dev, "detected IMX882 physical sensor ID %#06x\n", chip_id);
++	ret = 0;
++	goto power_off;
++
++read_failed:
++	dev_err_probe(dev, ret, "failed to read physical sensor ID\n");
++power_off:
++	cleanup_ret = imx882_power_off(imx882, enabled_supplies, clock_enabled);
++	if (cleanup_ret) {
++		dev_err(dev, "failed to shut down sensor: %d\n", cleanup_ret);
++		if (!ret)
++			ret = cleanup_ret;
++	}
++	return ret;
++}
++
++static const struct of_device_id imx882_identity_of_match[] = {
++	{ .compatible = "nothing,tetris-imx882-identity" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, imx882_identity_of_match);
++
++static struct i2c_driver imx882_identity_driver = {
++	.probe = imx882_identity_probe,
++	.driver = {
++		.name = "tetris-imx882-identity",
++		.of_match_table = imx882_identity_of_match,
++	},
++};
++module_i2c_driver(imx882_identity_driver);
++
++MODULE_AUTHOR("xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>");
++MODULE_DESCRIPTION("Nothing Tetris IMX882 bounded identity probe");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/imx882-stream-core.h b/drivers/media/i2c/imx882-stream-core.h
+new file mode 100644
+index 0000000..ba6165a
+--- /dev/null
++++ b/drivers/media/i2c/imx882-stream-core.h
+@@ -0,0 +1,80 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef IMX882_STREAM_CORE_H
++#define IMX882_STREAM_CORE_H
++
++#ifdef __KERNEL__
++#include <linux/errno.h>
++#else
++#include <errno.h>
++#endif
++
++/* Matching Nothing 4.1: e96f60dc081ae3525ef43d4bcf0ee5ee97e53835.
++ * The caller owns power, bus serialization and stream lifecycle.
++ */
++struct imx882_reg {
++	unsigned short address;
++	unsigned char value;
++};
++
++struct imx882_bus {
++	int (*write)(void *context, unsigned short address, unsigned char value);
++	void *context;
++};
++
++static inline int imx882_write_table(const struct imx882_bus *bus,
++				   const struct imx882_reg *table,
++				   unsigned int count)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < count; i++) {
++		ret = bus->write(bus->context, table[i].address, table[i].value);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static inline int imx882_write_word(const struct imx882_bus *bus,
++				  unsigned short address, unsigned short value)
++{
++	int ret = bus->write(bus->context, address, value >> 8);
++
++	if (ret)
++		return ret;
++	return bus->write(bus->context, address + 1, value & 0xff);
++}
++
++/* Short exposure only: no undocumented long-exposure state transitions.
++ * Always attempt to release group hold, including an ambiguous hold write.
++ */
++static inline int imx882_write_controls(const struct imx882_bus *bus,
++				       unsigned int frame_length,
++				       unsigned int exposure,
++				       unsigned int gain)
++{
++	unsigned int reg_gain;
++	int ret, release;
++
++	if (frame_length < 3900 || frame_length > 65535 ||
++	    exposure < 6 || exposure > frame_length - 64 ||
++	    gain < 1463 || gain > 65536)
++		return -EINVAL;
++
++	reg_gain = 16384 - (16384 * 1024) / gain;
++	ret = bus->write(bus->context, 0x0104, 1);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0340, frame_length);
++	/* Do not let auto-extension violate the exposed VBLANK contract. */
++	if (!ret)
++		ret = bus->write(bus->context, 0x0350, 0);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0202, exposure);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0204, reg_gain);
++	release = bus->write(bus->context, 0x0104, 0);
++	return ret ? ret : release;
++}
++
++#endif
+diff --git a/drivers/media/i2c/imx882-tetris-stream.c b/drivers/media/i2c/imx882-tetris-stream.c
+new file mode 100644
+index 0000000..48a68fe
+--- /dev/null
++++ b/drivers/media/i2c/imx882-tetris-stream.c
+@@ -0,0 +1,665 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Unenabled candidate: requires owned power and a C-PHY receiver. */
++#include <linux/kernel.h>
++#include <linux/mutex.h>
++#include <linux/pm.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++#include "imx882-tetris-tables.h"
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/regulator/consumer.h>
++
++#define IMX882_REG_CHIP_ID_HIGH		0x0016
++#define IMX882_REG_CHIP_ID_LOW		0x0017
++#define IMX882_CHIP_ID			0x8202
++#define IMX882_XCLK_RATE		24000000
++
++enum imx882_supply_id {
++	IMX882_SUPPLY_AFVDD,
++	IMX882_SUPPLY_AVDD,
++	IMX882_SUPPLY_DVDD,
++	IMX882_SUPPLY_DOVDD,
++	IMX882_NUM_SUPPLIES,
++};
++
++static const char * const imx882_supply_names[IMX882_NUM_SUPPLIES] = {
++	[IMX882_SUPPLY_AFVDD] = "afvdd",
++	[IMX882_SUPPLY_AVDD] = "avdd",
++	[IMX882_SUPPLY_DVDD] = "dvdd",
++	[IMX882_SUPPLY_DOVDD] = "dovdd",
++};
++
++static const int imx882_supply_uv[IMX882_NUM_SUPPLIES] = {
++	[IMX882_SUPPLY_AFVDD] = 2800000,
++	[IMX882_SUPPLY_AVDD] = 2800000,
++	[IMX882_SUPPLY_DVDD] = 1200000,
++	[IMX882_SUPPLY_DOVDD] = 1800000,
++};
++
++struct imx882_identity {
++	struct clk *xclk;
++	struct gpio_desc *reset;
++	struct pinctrl *pinctrl;
++	struct pinctrl_state *mclk_4ma;
++	struct pinctrl_state *mclk_off;
++	struct regulator_bulk_data supplies[IMX882_NUM_SUPPLIES];
++	bool rate_exclusive;
++};
++
++static int imx882_read_reg(struct i2c_client *client, u16 reg, u8 *value)
++{
++	u8 address[] = { reg >> 8, reg & 0xff };
++	struct i2c_msg messages[] = {
++		{
++			.addr = client->addr,
++			.flags = 0,
++			.len = sizeof(address),
++			.buf = address,
++		},
++		{
++			.addr = client->addr,
++			.flags = I2C_M_RD,
++			.len = sizeof(*value),
++			.buf = value,
++		},
++	};
++	int ret;
++
++	ret = i2c_transfer(client->adapter, messages, ARRAY_SIZE(messages));
++	if (ret < 0)
++		return ret;
++	if (ret != ARRAY_SIZE(messages))
++		return -EIO;
++
++	return 0;
++}
++
++static int imx882_enable_supply(struct imx882_identity *imx882,
++				int supply)
++{
++	int ret;
++
++	ret = regulator_set_voltage(imx882->supplies[supply].consumer,
++				    imx882_supply_uv[supply],
++				    imx882_supply_uv[supply]);
++	if (ret)
++		return ret;
++
++	return regulator_enable(imx882->supplies[supply].consumer);
++}
++
++static int imx882_disable_supply(struct imx882_identity *imx882,
++				  int supply)
++{
++	return regulator_disable(imx882->supplies[supply].consumer);
++}
++
++static int imx882_power_off(struct imx882_identity *imx882,
++			     unsigned long enabled_supplies, bool clock_enabled)
++{
++	int ret, err, supply;
++
++	/* Descriptor values are logical; assert reset before removing power. */
++	gpiod_set_value_cansleep(imx882->reset, 1);
++
++	if (clock_enabled)
++		clk_disable_unprepare(imx882->xclk);
++	ret = pinctrl_select_state(imx882->pinctrl, imx882->mclk_off);
++
++	for (supply = IMX882_NUM_SUPPLIES - 1; supply >= 0; supply--) {
++		if (!(enabled_supplies & BIT(supply)))
++			continue;
++		err = imx882_disable_supply(imx882, supply);
++		if (!ret)
++			ret = err;
++	}
++	if (imx882->rate_exclusive) {
++		clk_rate_exclusive_put(imx882->xclk);
++		imx882->rate_exclusive = false;
++	}
++	return ret;
++}
++
++static int imx882_power_on(struct imx882_identity *imx882,
++			   unsigned long *enabled_supplies,
++			   bool *clock_enabled)
++{
++	int ret;
++
++	ret = clk_set_rate_exclusive(imx882->xclk, IMX882_XCLK_RATE);
++	if (ret)
++		return ret;
++	imx882->rate_exclusive = true;
++	if (clk_get_rate(imx882->xclk) != IMX882_XCLK_RATE)
++		return -EINVAL;
++
++	gpiod_set_value_cansleep(imx882->reset, 1);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_AFVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_AFVDD);
++	usleep_range(1000, 1100);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_AVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_AVDD);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_DVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_DVDD);
++	usleep_range(1000, 1100);
++
++	ret = imx882_enable_supply(imx882, IMX882_SUPPLY_DOVDD);
++	if (ret)
++		return ret;
++	*enabled_supplies |= BIT(IMX882_SUPPLY_DOVDD);
++	usleep_range(1000, 1100);
++
++	ret = pinctrl_select_state(imx882->pinctrl, imx882->mclk_4ma);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(imx882->xclk);
++	if (ret)
++		return ret;
++	*clock_enabled = true;
++	usleep_range(5000, 5100);
++
++	gpiod_set_value_cansleep(imx882->reset, 0);
++	usleep_range(1000, 1100);
++
++	return 0;
++}
++
++/* Appended to the existing, checked IMX882 board power helpers by generate.py. */
++
++struct imx882_camera {
++	struct imx882_identity power;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct v4l2_ctrl_handler controls;
++	struct v4l2_ctrl *vblank;
++	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *gain;
++	struct v4l2_ctrl *hblank;
++	struct v4l2_mbus_config_mipi_csi2 cphy;
++	/* Shared with active-state and control locks; serializes power and I2C. */
++	struct mutex lock;
++	struct i2c_client *client;
++	const struct imx882_mode *mode;
++	unsigned long enabled_supplies;
++	bool clock_enabled;
++	bool streaming;
++	bool faulted;
++};
++
++static struct imx882_camera *to_imx882(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct imx882_camera, sd);
++}
++
++static int imx882_write(void *context, unsigned short address,
++			unsigned char value)
++{
++	struct imx882_camera *camera = context;
++	u8 data[] = { address >> 8, address & 0xff, value };
++	int ret = i2c_master_send(camera->client, data, sizeof(data));
++
++	return ret < 0 ? ret : ret == sizeof(data) ? 0 : -EIO;
++}
++
++static struct imx882_bus imx882_bus(struct imx882_camera *camera)
++{
++	return (struct imx882_bus) { .write = imx882_write, .context = camera };
++}
++
++static int imx882_apply_controls(struct imx882_camera *camera)
++{
++	struct imx882_bus bus = imx882_bus(camera);
++
++	return imx882_write_controls(&bus,
++		camera->mode->height + camera->vblank->val,
++		camera->exposure->val, camera->gain->val);
++}
++
++static int imx882_set_control(struct v4l2_ctrl *ctrl)
++{
++	struct imx882_camera *camera = container_of(ctrl->handler,
++		struct imx882_camera, controls);
++	int ret = 0;
++
++	if (ctrl->id == V4L2_CID_VBLANK) {
++		int maximum = camera->mode->height + ctrl->val - 64;
++
++		__v4l2_ctrl_modify_range(camera->exposure, 6, maximum, 1,
++					min(1000, maximum));
++	}
++	if (camera->faulted)
++		return -EIO;
++	if (camera->streaming)
++		ret = imx882_apply_controls(camera);
++	if (ret)
++		camera->faulted = true;
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops imx882_control_ops = {
++	.s_ctrl = imx882_set_control,
++};
++
++static void imx882_fill_format(const struct imx882_mode *mode,
++			       struct v4l2_mbus_framefmt *format)
++{
++	*format = (struct v4l2_mbus_framefmt) {
++		.width = mode->width, .height = mode->height,
++		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
++		.field = V4L2_FIELD_NONE, .colorspace = V4L2_COLORSPACE_RAW,
++	};
++}
++
++static int imx882_init_state(struct v4l2_subdev *sd,
++			     struct v4l2_subdev_state *state)
++{
++	imx882_fill_format(&imx882_modes[0],
++			   v4l2_subdev_state_get_format(state, 0));
++	return 0;
++}
++
++static int imx882_enum_code(struct v4l2_subdev *sd,
++	struct v4l2_subdev_state *state, struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->pad || code->index || code->stream)
++		return -EINVAL;
++	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	return 0;
++}
++
++static int imx882_enum_size(struct v4l2_subdev *sd,
++	struct v4l2_subdev_state *state, struct v4l2_subdev_frame_size_enum *size)
++{
++	if (size->pad || size->stream || size->index >= ARRAY_SIZE(imx882_modes) ||
++	    size->code != MEDIA_BUS_FMT_SRGGB10_1X10)
++		return -EINVAL;
++	size->min_width = size->max_width = imx882_modes[size->index].width;
++	size->min_height = size->max_height = imx882_modes[size->index].height;
++	return 0;
++}
++
++static int imx882_set_format(struct v4l2_subdev *sd,
++	struct v4l2_subdev_state *state, struct v4l2_subdev_format *format)
++{
++	struct imx882_camera *camera = to_imx882(sd);
++	const struct imx882_mode *mode;
++
++	if (format->pad || format->stream)
++		return -EINVAL;
++	mode = v4l2_find_nearest_size(imx882_modes, ARRAY_SIZE(imx882_modes),
++				    width, height, format->format.width,
++				    format->format.height);
++	if (format->which == V4L2_SUBDEV_FORMAT_ACTIVE && camera->streaming)
++		return -EBUSY;
++	imx882_fill_format(mode, &format->format);
++	*v4l2_subdev_state_get_format(state, 0) = format->format;
++	if (format->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
++		camera->mode = mode;
++		__v4l2_ctrl_modify_range(camera->hblank, 7500 - mode->width,
++					7500 - mode->width, 1, 7500 - mode->width);
++		__v4l2_ctrl_modify_range(camera->vblank, 3900 - mode->height,
++			65535 - mode->height, 1, 3900 - mode->height);
++		__v4l2_ctrl_s_ctrl(camera->vblank, 3900 - mode->height);
++	}
++	return 0;
++}
++
++static int imx882_get_interval(struct v4l2_subdev *sd,
++	struct v4l2_subdev_state *state, struct v4l2_subdev_frame_interval *interval)
++{
++	struct imx882_camera *camera = to_imx882(sd);
++	unsigned int frame_length = 3900;
++
++	if (interval->pad || interval->stream)
++		return -EINVAL;
++	if (interval->which == V4L2_SUBDEV_FORMAT_ACTIVE)
++		frame_length = camera->mode->height + camera->vblank->val;
++	interval->interval.numerator = frame_length * 7500;
++	interval->interval.denominator = 878400000;
++	return 0;
++}
++
++static int imx882_mbus_config(struct v4l2_subdev *sd, unsigned int pad,
++			      struct v4l2_mbus_config *config)
++{
++	struct imx882_camera *camera = to_imx882(sd);
++
++	if (pad)
++		return -EINVAL;
++	memset(config, 0, sizeof(*config));
++	config->type = V4L2_MBUS_CSI2_CPHY;
++	config->bus.mipi_csi2 = camera->cphy;
++	/* No invented link frequency: this requires the receiver clock contract. */
++	return 0;
++}
++
++static int imx882_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
++			     struct v4l2_mbus_frame_desc *desc)
++{
++	struct imx882_camera *camera = to_imx882(sd);
++
++	if (pad)
++		return -EINVAL;
++	mutex_lock(&camera->lock);
++	memset(desc, 0, sizeof(*desc));
++	desc->type = V4L2_MBUS_FRAME_DESC_TYPE_CSI2;
++	/* The unchanged vendor modes also emit PDAF on VC0, DT0x30. */
++	desc->num_entries = 2;
++	desc->entry[0].pixelcode = MEDIA_BUS_FMT_SRGGB10_1X10;
++	desc->entry[0].flags = V4L2_MBUS_FRAME_DESC_FL_LEN_MAX;
++	desc->entry[0].length = camera->mode->width * camera->mode->height * 10 / 8;
++	desc->entry[0].bus.csi2.vc = 0;
++	desc->entry[0].bus.csi2.dt = 0x2b;
++	desc->entry[1].bus.csi2.vc = 0;
++	desc->entry[1].bus.csi2.dt = 0x30;
++	/* Vendor frame_desc: width x (height / 4), remapped to RAW10. */
++	desc->entry[1].flags = V4L2_MBUS_FRAME_DESC_FL_BLOB |
++			       V4L2_MBUS_FRAME_DESC_FL_LEN_MAX;
++	desc->entry[1].length = camera->mode->width * (camera->mode->height / 4) * 10 / 8;
++	mutex_unlock(&camera->lock);
++	return 0;
++}
++
++static int imx882_stop(struct imx882_camera *camera)
++{
++	int ret = 0, cleanup;
++
++	if (camera->streaming)
++		ret = imx882_write(camera, 0x0100, 0);
++	cleanup = imx882_power_off(&camera->power, camera->enabled_supplies,
++				 camera->clock_enabled);
++	if (!ret)
++		ret = cleanup;
++	camera->streaming = false;
++	if (cleanup) {
++		/* An uncertain supply reference must not be enabled a second time. */
++		camera->faulted = true;
++		return ret;
++	}
++	camera->enabled_supplies = 0;
++	camera->clock_enabled = false;
++	camera->faulted = false;
++	return ret;
++}
++
++static int imx882_stream(struct v4l2_subdev *sd, int enable)
++{
++	struct imx882_camera *camera = to_imx882(sd);
++	struct imx882_bus bus = imx882_bus(camera);
++	u8 high, low;
++	int ret, cleanup;
++
++	mutex_lock(&camera->lock);
++	if (!enable) {
++		ret = camera->streaming ? imx882_stop(camera) : 0;
++		goto unlock;
++	}
++	if (camera->faulted) {
++		ret = -EIO;
++		goto unlock;
++	}
++	if (camera->streaming) {
++		ret = 0;
++		goto unlock;
++	}
++	ret = imx882_power_on(&camera->power, &camera->enabled_supplies,
++			      &camera->clock_enabled);
++	if (ret)
++		goto failed;
++	ret = imx882_read_reg(camera->client, IMX882_REG_CHIP_ID_HIGH, &high);
++	if (ret)
++		goto failed;
++	ret = imx882_read_reg(camera->client, IMX882_REG_CHIP_ID_LOW, &low);
++	if (ret)
++		goto failed;
++	if (((high << 8) | low) != IMX882_CHIP_ID) {
++		ret = -ENODEV;
++		goto failed;
++	}
++	ret = imx882_write_table(&bus, imx882_init_regs,
++				 ARRAY_SIZE(imx882_init_regs));
++	if (ret)
++		goto failed;
++	ret = imx882_write(camera, 0x0101, 0); /* vendor IMAGE_NORMAL */
++	if (ret)
++		goto failed;
++	/* Vendor's documented no-QSC branch; never write another unit's EEPROM. */
++	ret = imx882_write(camera, 0x3206, 0);
++	if (ret)
++		goto failed;
++	ret = imx882_write_table(&bus, camera->mode->regs, camera->mode->count);
++	if (ret)
++		goto failed;
++	ret = imx882_apply_controls(camera);
++	if (ret)
++		goto failed;
++	ret = imx882_write(camera, 0x0100, 1);
++	if (ret)
++		goto failed;
++	camera->streaming = true;
++	goto unlock;
++failed:
++	/* Reset/power-down contains even an ambiguous final stream-on write. */
++	cleanup = imx882_stop(camera);
++	if (cleanup)
++		dev_err(&camera->client->dev, "camera cleanup failed: %d\n", cleanup);
++	dev_err(&camera->client->dev, "camera start failed: %d\n", ret);
++unlock:
++	mutex_unlock(&camera->lock);
++	return ret;
++}
++
++static const struct v4l2_subdev_video_ops imx882_video_ops = {
++	.s_stream = imx882_stream,
++};
++
++static const struct v4l2_subdev_pad_ops imx882_pad_ops = {
++	.enum_mbus_code = imx882_enum_code,
++	.enum_frame_size = imx882_enum_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = imx882_set_format,
++	.get_frame_desc = imx882_frame_desc,
++	.get_frame_interval = imx882_get_interval,
++	.get_mbus_config = imx882_mbus_config,
++};
++
++static const struct v4l2_subdev_ops imx882_subdev_ops = {
++	.video = &imx882_video_ops,
++	.pad = &imx882_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops imx882_internal_ops = {
++	.init_state = imx882_init_state,
++};
++
++static int imx882_camera_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct v4l2_fwnode_endpoint endpoint = {
++		.bus_type = V4L2_MBUS_CSI2_CPHY,
++	};
++	struct fwnode_handle *ep;
++	struct imx882_camera *camera;
++	struct imx882_identity *power;
++	struct v4l2_ctrl *pixel_rate;
++	u32 lanes[3], xclk_rate;
++	int ret, i;
++
++	ep = fwnode_graph_get_next_endpoint(dev_fwnode(dev), NULL);
++	if (!ep)
++		return dev_err_probe(dev, -EINVAL, "missing C-PHY endpoint\n");
++	/* Parser otherwise silently replaces duplicate mappings with defaults. */
++	ret = fwnode_property_count_u32(ep, "data-lanes");
++	if (ret != ARRAY_SIZE(lanes)) {
++		fwnode_handle_put(ep);
++		return dev_err_probe(dev, -EINVAL, "requires explicit three-trio mapping\n");
++	}
++	ret = fwnode_property_read_u32_array(ep, "data-lanes", lanes,
++					   ARRAY_SIZE(lanes));
++	if (!ret && (lanes[0] != 0 || lanes[1] != 1 || lanes[2] != 2))
++		ret = -EINVAL;
++	if (ret) {
++		fwnode_handle_put(ep);
++		return dev_err_probe(dev, ret, "unsupported sensor C-PHY trio mapping\n");
++	}
++	ret = v4l2_fwnode_endpoint_parse(ep, &endpoint);
++	fwnode_handle_put(ep);
++	if (ret)
++		return ret;
++	if (endpoint.bus_type != V4L2_MBUS_CSI2_CPHY ||
++	    endpoint.bus.mipi_csi2.num_data_lanes != 3)
++		return dev_err_probe(dev, -EINVAL, "requires three C-PHY trios\n");
++	ret = device_property_read_u32(dev, "clock-frequency", &xclk_rate);
++	if (ret || xclk_rate != IMX882_XCLK_RATE)
++		return dev_err_probe(dev, -EINVAL, "requires explicit 24 MHz xclk claim\n");
++	camera = devm_kzalloc(dev, sizeof(*camera), GFP_KERNEL);
++	if (!camera)
++		return -ENOMEM;
++	power = &camera->power;
++	camera->client = client;
++	camera->mode = &imx882_modes[0];
++	camera->cphy = endpoint.bus.mipi_csi2;
++	for (i = 0; i < IMX882_NUM_SUPPLIES; i++)
++		power->supplies[i].supply = imx882_supply_names[i];
++	ret = devm_regulator_bulk_get(dev, IMX882_NUM_SUPPLIES, power->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "camera supplies unavailable\n");
++	power->xclk = devm_clk_get(dev, "xclk");
++	if (IS_ERR(power->xclk))
++		return PTR_ERR(power->xclk);
++	power->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(power->reset))
++		return PTR_ERR(power->reset);
++	if (!gpiod_is_active_low(power->reset))
++		return dev_err_probe(dev, -EINVAL, "reset must be active-low\n");
++	ret = gpiod_direction_output(power->reset, 1);
++	if (ret)
++		return ret;
++	power->pinctrl = devm_pinctrl_get(dev);
++	if (IS_ERR(power->pinctrl))
++		return PTR_ERR(power->pinctrl);
++	power->mclk_off = pinctrl_lookup_state(power->pinctrl, "mclk-off");
++	if (IS_ERR(power->mclk_off))
++		return PTR_ERR(power->mclk_off);
++	power->mclk_4ma = pinctrl_lookup_state(power->pinctrl, "mclk-4ma");
++	if (IS_ERR(power->mclk_4ma))
++		return PTR_ERR(power->mclk_4ma);
++	mutex_init(&camera->lock);
++	v4l2_i2c_subdev_init(&camera->sd, client, &imx882_subdev_ops);
++	camera->sd.internal_ops = &imx882_internal_ops;
++	camera->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	camera->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	camera->sd.state_lock = &camera->lock;
++	v4l2_ctrl_handler_init(&camera->controls, 5);
++	camera->controls.lock = &camera->lock;
++	camera->vblank = v4l2_ctrl_new_std(&camera->controls, &imx882_control_ops,
++		V4L2_CID_VBLANK, 900, 62535, 1, 900);
++	camera->exposure = v4l2_ctrl_new_std(&camera->controls, &imx882_control_ops,
++		V4L2_CID_EXPOSURE, 6, 3836, 1, 1000);
++	camera->gain = v4l2_ctrl_new_std(&camera->controls, &imx882_control_ops,
++		V4L2_CID_ANALOGUE_GAIN, 1463, 65536, 1, 4096);
++	camera->hblank = v4l2_ctrl_new_std(&camera->controls, NULL,
++		V4L2_CID_HBLANK, 3500, 3500, 1, 3500);
++	if (camera->hblank)
++		camera->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	/* Upstream PIXEL_RATE describes the pixel-array sampling clock, not
++	 * the vendor MIPI transport rate. This preserves frame timing with
++	 * the source-grounded 7500-pixel line length and VBLANK contract.
++	 */
++	pixel_rate = v4l2_ctrl_new_std(&camera->controls, NULL,
++		V4L2_CID_PIXEL_RATE, 878400000, 878400000, 1, 878400000);
++	if (pixel_rate)
++		pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	ret = camera->controls.error;
++	if (ret)
++		goto free_controls;
++	camera->sd.ctrl_handler = &camera->controls;
++	camera->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&camera->sd.entity, 1, &camera->pad);
++	if (ret)
++		goto free_controls;
++	ret = v4l2_subdev_init_finalize(&camera->sd);
++	if (ret)
++		goto clean_entity;
++	ret = v4l2_async_register_subdev_sensor(&camera->sd);
++	if (!ret)
++		return 0;
++	v4l2_subdev_cleanup(&camera->sd);
++clean_entity:
++	media_entity_cleanup(&camera->sd.entity);
++free_controls:
++	v4l2_ctrl_handler_free(&camera->controls);
++	mutex_destroy(&camera->lock);
++	return ret;
++}
++
++static void imx882_camera_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct imx882_camera *camera = to_imx882(sd);
++	int ret;
++
++	v4l2_async_unregister_subdev(sd);
++	mutex_lock(&camera->lock);
++	ret = camera->streaming ? imx882_stop(camera) : 0;
++	mutex_unlock(&camera->lock);
++	if (ret)
++		dev_err(&client->dev, "camera removal shutdown failed: %d\n", ret);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&camera->controls);
++	mutex_destroy(&camera->lock);
++}
++
++static int imx882_camera_suspend(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct imx882_camera *camera = to_imx882(sd);
++	int ret;
++
++	mutex_lock(&camera->lock);
++	/* The receiver must stop the stream first; do not silently lose frames. */
++	ret = camera->streaming || camera->faulted ? -EBUSY : 0;
++	mutex_unlock(&camera->lock);
++	return ret;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(imx882_camera_pm, imx882_camera_suspend, NULL);
++
++static const struct of_device_id imx882_camera_of_match[] = {
++	{ .compatible = "nothing,tetris-imx882-stream" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, imx882_camera_of_match);
++
++static struct i2c_driver imx882_camera_driver = {
++	.probe = imx882_camera_probe,
++	.remove = imx882_camera_remove,
++	.driver = {
++		.name = "tetris-imx882-stream",
++		.of_match_table = imx882_camera_of_match,
++		.pm = pm_sleep_ptr(&imx882_camera_pm),
++	},
++};
++module_i2c_driver(imx882_camera_driver);
++
++MODULE_DESCRIPTION("Nothing Tetris IMX882 C-PHY sensor");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/imx882-tetris-tables.h b/drivers/media/i2c/imx882-tetris-tables.h
+new file mode 100644
+index 0000000..6f300a7
+--- /dev/null
++++ b/drivers/media/i2c/imx882-tetris-tables.h
+@@ -0,0 +1,1180 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Exact register order from Nothing 4.1 modules e96f60dc081ae3525ef43d4bcf0ee5ee97e53835. */
++#include "imx882-stream-core.h"
++
++static const struct imx882_reg imx882_init_regs[] = {
++	{ 0x0136, 0x18 },
++	{ 0x0137, 0x00 },
++	{ 0x961c, 0x04 },
++	{ 0xf800, 0x18 },
++	{ 0xf801, 0x18 },
++	{ 0xf802, 0xc5 },
++	{ 0xf803, 0x26 },
++	{ 0xf804, 0x55 },
++	{ 0xf805, 0xc4 },
++	{ 0xf806, 0x3f },
++	{ 0xf807, 0x00 },
++	{ 0xf808, 0x17 },
++	{ 0xf809, 0xfa },
++	{ 0xf80a, 0x84 },
++	{ 0xf80b, 0xbe },
++	{ 0xf80c, 0x55 },
++	{ 0xf80d, 0xc8 },
++	{ 0xf80e, 0x3f },
++	{ 0xf80f, 0x00 },
++	{ 0xf810, 0x40 },
++	{ 0xf811, 0x80 },
++	{ 0xf812, 0x3a },
++	{ 0xf813, 0xc4 },
++	{ 0xfa00, 0x23 },
++	{ 0xfa01, 0x23 },
++	{ 0xfa02, 0xc5 },
++	{ 0xfa03, 0x2b },
++	{ 0xfa04, 0x55 },
++	{ 0xfa05, 0xc4 },
++	{ 0xfa06, 0x3f },
++	{ 0xfa07, 0x00 },
++	{ 0xfa08, 0x17 },
++	{ 0xfa09, 0xfa },
++	{ 0xfa0a, 0x84 },
++	{ 0xfa0b, 0xbe },
++	{ 0xfa0c, 0x55 },
++	{ 0xfa0d, 0xc8 },
++	{ 0xfa0e, 0x3f },
++	{ 0xfa0f, 0x00 },
++	{ 0xfa10, 0x40 },
++	{ 0xfa11, 0x80 },
++	{ 0xfa12, 0x3a },
++	{ 0xfa13, 0xc4 },
++	{ 0xfc00, 0x4f },
++	{ 0xfc01, 0x06 },
++	{ 0xfc02, 0xac },
++	{ 0xfc03, 0x27 },
++	{ 0xfc04, 0xac },
++	{ 0xfc05, 0x1d },
++	{ 0xfc06, 0xac },
++	{ 0xfc07, 0x14 },
++	{ 0xfc08, 0xfa },
++	{ 0xfc09, 0xe8 },
++	{ 0xfc0a, 0xeb },
++	{ 0xfc0b, 0x2e },
++	{ 0xfc0c, 0xd0 },
++	{ 0xfc0d, 0x20 },
++	{ 0xfc0e, 0x40 },
++	{ 0xfc0f, 0x4f },
++	{ 0xfc10, 0x1e },
++	{ 0xfc11, 0x05 },
++	{ 0xfc12, 0xd4 },
++	{ 0xfc13, 0x18 },
++	{ 0xfc14, 0x08 },
++	{ 0xfc15, 0x00 },
++	{ 0xfc16, 0xf6 },
++	{ 0xfc17, 0x40 },
++	{ 0xfc18, 0x06 },
++	{ 0xfc19, 0xb7 },
++	{ 0xfc1a, 0xbe },
++	{ 0xfc1b, 0x06 },
++	{ 0xfc1c, 0xf0 },
++	{ 0xfc1d, 0x40 },
++	{ 0xfc1e, 0x06 },
++	{ 0xfc1f, 0xb8 },
++	{ 0xfc20, 0x29 },
++	{ 0xfc21, 0x25 },
++	{ 0xfc22, 0x90 },
++	{ 0xfc23, 0x2c },
++	{ 0xfc24, 0x80 },
++	{ 0xfc25, 0x22 },
++	{ 0xfc26, 0xf6 },
++	{ 0xfc27, 0x41 },
++	{ 0xfc28, 0x05 },
++	{ 0xfc29, 0x1c },
++	{ 0xfc2a, 0xb8 },
++	{ 0xfc2b, 0x8b },
++	{ 0xfc2c, 0xd0 },
++	{ 0xfc2d, 0x18 },
++	{ 0xfc2e, 0x27 },
++	{ 0xfc2f, 0x6c },
++	{ 0xfc30, 0xf0 },
++	{ 0xfc31, 0x02 },
++	{ 0xfc32, 0x02 },
++	{ 0xfc33, 0x74 },
++	{ 0xfc34, 0xf6 },
++	{ 0xfc35, 0x40 },
++	{ 0xfc36, 0x07 },
++	{ 0xfc37, 0x10 },
++	{ 0xfc38, 0x0f },
++	{ 0xfc39, 0x20 },
++	{ 0xfc3a, 0xfa },
++	{ 0xfc3b, 0xe8 },
++	{ 0xfc3c, 0x03 },
++	{ 0xfc3d, 0x8a },
++	{ 0xfc3e, 0x80 },
++	{ 0xfc3f, 0x04 },
++	{ 0xfc40, 0x5f },
++	{ 0xfc41, 0xf0 },
++	{ 0xfc42, 0x29 },
++	{ 0xfc43, 0x25 },
++	{ 0xfc44, 0x90 },
++	{ 0xfc45, 0x0a },
++	{ 0xfc46, 0x50 },
++	{ 0xfc47, 0x31 },
++	{ 0xfc48, 0xfa },
++	{ 0xfc49, 0xe8 },
++	{ 0xfc4a, 0x03 },
++	{ 0xfc4b, 0x7c },
++	{ 0xfc4c, 0x80 },
++	{ 0xfc4d, 0x04 },
++	{ 0xfc4e, 0x09 },
++	{ 0xfc4f, 0x50 },
++	{ 0xfc50, 0xf4 },
++	{ 0xfc51, 0x40 },
++	{ 0xfc52, 0x06 },
++	{ 0xfc53, 0xbc },
++	{ 0xfc54, 0x50 },
++	{ 0xfc55, 0xa1 },
++	{ 0xfc56, 0xfa },
++	{ 0xfc57, 0xe8 },
++	{ 0xfc58, 0x03 },
++	{ 0xfc59, 0x6e },
++	{ 0xfc5a, 0xfa },
++	{ 0xfc5b, 0xe8 },
++	{ 0xfc5c, 0x02 },
++	{ 0xfc5d, 0x9e },
++	{ 0xfc5e, 0xa8 },
++	{ 0xfc5f, 0x14 },
++	{ 0xfc60, 0xa8 },
++	{ 0xfc61, 0x1d },
++	{ 0xfc62, 0xa8 },
++	{ 0xfc63, 0x27 },
++	{ 0xfc64, 0xa0 },
++	{ 0xfc65, 0x09 },
++	{ 0xfc66, 0x00 },
++	{ 0xfc67, 0x00 },
++	{ 0x4331, 0x01 },
++	{ 0x3304, 0x00 },
++	{ 0x33f0, 0x04 },
++	{ 0x33f1, 0x06 },
++	{ 0x0111, 0x03 },
++	{ 0x3855, 0x01 },
++	{ 0x0d06, 0x82 },
++	{ 0x0d07, 0x02 },
++	{ 0x0d12, 0x78 },
++	{ 0x0d13, 0x01 },
++	{ 0x0d0d, 0x00 },
++	{ 0x0d08, 0x01 },
++	{ 0x1012, 0x00 },
++	{ 0x2edf, 0x07 },
++	{ 0x3953, 0x01 },
++	{ 0x3954, 0x01 },
++	{ 0x3955, 0x01 },
++	{ 0x3b30, 0x01 },
++	{ 0x3b32, 0x12 },
++	{ 0x3b33, 0x04 },
++	{ 0x3b34, 0x0a },
++	{ 0x3b36, 0xb2 },
++	{ 0x3b40, 0x00 },
++	{ 0x3b42, 0x0a },
++	{ 0x3b43, 0x04 },
++	{ 0x3b45, 0x0d },
++	{ 0x3b46, 0x40 },
++	{ 0x5a1d, 0x52 },
++	{ 0x5a27, 0x19 },
++	{ 0x5a37, 0xc8 },
++	{ 0x5a39, 0x25 },
++	{ 0x5a3d, 0x0e },
++	{ 0x5a41, 0x19 },
++	{ 0x5a47, 0x62 },
++	{ 0x5a51, 0x52 },
++	{ 0x5a5b, 0x19 },
++	{ 0x5a69, 0xc8 },
++	{ 0x5a6b, 0x25 },
++	{ 0x5a6f, 0x11 },
++	{ 0x5a73, 0x19 },
++	{ 0x5a79, 0x8a },
++	{ 0x5a83, 0x52 },
++	{ 0x5a8d, 0x19 },
++	{ 0x5a9b, 0xc8 },
++	{ 0x5a9d, 0x25 },
++	{ 0x5aa1, 0x52 },
++	{ 0x5aa5, 0x19 },
++	{ 0x5aab, 0x93 },
++	{ 0x5ab5, 0x52 },
++	{ 0x5abf, 0x19 },
++	{ 0x5acd, 0xc8 },
++	{ 0x5acf, 0x25 },
++	{ 0x5ad3, 0x11 },
++	{ 0x5ad7, 0x19 },
++	{ 0x5add, 0x4b },
++	{ 0x5ae7, 0x52 },
++	{ 0x5af1, 0x19 },
++	{ 0x5af5, 0x2d },
++	{ 0x5aff, 0xc8 },
++	{ 0x5b01, 0x25 },
++	{ 0x5b05, 0x0e },
++	{ 0x5b09, 0x19 },
++	{ 0x5b0d, 0x9e },
++	{ 0x5b0f, 0x34 },
++	{ 0x5b21, 0x19 },
++	{ 0x5b27, 0x2d },
++	{ 0x5b33, 0x19 },
++	{ 0x5b39, 0x9e },
++	{ 0x5b3f, 0x52 },
++	{ 0x5b49, 0x19 },
++	{ 0x5b4d, 0x87 },
++	{ 0x5b57, 0xc8 },
++	{ 0x5b59, 0x25 },
++	{ 0x5b5d, 0x0e },
++	{ 0x5b61, 0x19 },
++	{ 0x5b65, 0xda },
++	{ 0x5b6d, 0x52 },
++	{ 0x5b79, 0x19 },
++	{ 0x5b7f, 0x2d },
++	{ 0x5b8b, 0x19 },
++	{ 0x5b91, 0x9e },
++	{ 0x5b97, 0x52 },
++	{ 0x5ba1, 0x19 },
++	{ 0x5ba5, 0x2d },
++	{ 0x5baf, 0xc8 },
++	{ 0x5bb1, 0x25 },
++	{ 0x5bb5, 0x11 },
++	{ 0x5bb9, 0x19 },
++	{ 0x5bbd, 0x9e },
++	{ 0x5bbf, 0x5c },
++	{ 0x5bd1, 0x19 },
++	{ 0x5bd7, 0x2d },
++	{ 0x5be3, 0x19 },
++	{ 0x5be9, 0x9e },
++	{ 0x5bef, 0x52 },
++	{ 0x5bf9, 0x19 },
++	{ 0x5bfd, 0x87 },
++	{ 0x5c07, 0xc8 },
++	{ 0x5c09, 0x25 },
++	{ 0x5c0d, 0x11 },
++	{ 0x5c11, 0x19 },
++	{ 0x5c15, 0xda },
++	{ 0x5c29, 0x19 },
++	{ 0x5c2f, 0x2d },
++	{ 0x5c3b, 0x19 },
++	{ 0x5c41, 0x9e },
++	{ 0x5c47, 0x52 },
++	{ 0x5c51, 0x19 },
++	{ 0x5c57, 0x41 },
++	{ 0x5c5f, 0xc8 },
++	{ 0x5c61, 0x25 },
++	{ 0x5c65, 0x11 },
++	{ 0x5c69, 0x19 },
++	{ 0x5c6e, 0x01 },
++	{ 0x5c6f, 0x13 },
++	{ 0x5c85, 0xc8 },
++	{ 0x5c87, 0x25 },
++	{ 0x5c8b, 0x1b },
++	{ 0x5c8f, 0x19 },
++	{ 0x5c95, 0x41 },
++	{ 0x5c9b, 0x52 },
++	{ 0x5ca5, 0x19 },
++	{ 0x5caa, 0x03 },
++	{ 0x5cab, 0xde },
++	{ 0x5cb3, 0xc8 },
++	{ 0x5cb5, 0x25 },
++	{ 0x5cb9, 0x11 },
++	{ 0x5cbd, 0x19 },
++	{ 0x5cc3, 0xb8 },
++	{ 0x5cd9, 0xc8 },
++	{ 0x5cdb, 0x25 },
++	{ 0x5cdf, 0x1b },
++	{ 0x5ce3, 0x19 },
++	{ 0x5ce8, 0x03 },
++	{ 0x5ce9, 0xde },
++	{ 0x5cef, 0x52 },
++	{ 0x5cf9, 0x19 },
++	{ 0x5cff, 0x79 },
++	{ 0x5d07, 0xc8 },
++	{ 0x5d09, 0x25 },
++	{ 0x5d0c, 0x00 },
++	{ 0x5d0d, 0x52 },
++	{ 0x5d11, 0x19 },
++	{ 0x5d16, 0x01 },
++	{ 0x5d17, 0x28 },
++	{ 0x5d2d, 0xc8 },
++	{ 0x5d2f, 0x25 },
++	{ 0x5d33, 0x53 },
++	{ 0x5d37, 0x19 },
++	{ 0x5d3d, 0x79 },
++	{ 0x5d43, 0x52 },
++	{ 0x5d4d, 0x19 },
++	{ 0x5d51, 0x2d },
++	{ 0x5d53, 0x41 },
++	{ 0x5d55, 0x6b },
++	{ 0x5d5b, 0xc8 },
++	{ 0x5d5d, 0x25 },
++	{ 0x5d61, 0x11 },
++	{ 0x5d65, 0x19 },
++	{ 0x5d69, 0x9e },
++	{ 0x5d6b, 0xd0 },
++	{ 0x5d7d, 0x19 },
++	{ 0x5d83, 0x2d },
++	{ 0x5d95, 0xc8 },
++	{ 0x5d97, 0x25 },
++	{ 0x5d9b, 0x1b },
++	{ 0x5d9f, 0x19 },
++	{ 0x5da5, 0x41 },
++	{ 0x5db1, 0x19 },
++	{ 0x5db7, 0x6b },
++	{ 0x5dc3, 0x19 },
++	{ 0x5dc9, 0x9e },
++	{ 0x5dcf, 0x52 },
++	{ 0x5dd9, 0x19 },
++	{ 0x5ddd, 0x87 },
++	{ 0x5ddf, 0x41 },
++	{ 0x5de1, 0x41 },
++	{ 0x5de7, 0xc8 },
++	{ 0x5de9, 0x25 },
++	{ 0x5ded, 0x11 },
++	{ 0x5df1, 0x19 },
++	{ 0x5df5, 0xda },
++	{ 0x5df7, 0x4a },
++	{ 0x5e09, 0x19 },
++	{ 0x5e0f, 0x2d },
++	{ 0x5e21, 0xc8 },
++	{ 0x5e23, 0x25 },
++	{ 0x5e27, 0x1b },
++	{ 0x5e2b, 0x19 },
++	{ 0x5e31, 0x41 },
++	{ 0x5e3d, 0x19 },
++	{ 0x5e43, 0x6b },
++	{ 0x5e4f, 0x19 },
++	{ 0x5e55, 0x9e },
++	{ 0x5e5b, 0x52 },
++	{ 0x5e65, 0x19 },
++	{ 0x5e69, 0x2d },
++	{ 0x5e6b, 0x41 },
++	{ 0x5e73, 0xc8 },
++	{ 0x5e75, 0x25 },
++	{ 0x5e79, 0x11 },
++	{ 0x5e7d, 0x19 },
++	{ 0x5e81, 0x9e },
++	{ 0x5e83, 0xfb },
++	{ 0x5e95, 0x19 },
++	{ 0x5e9b, 0x2d },
++	{ 0x5ead, 0xc8 },
++	{ 0x5eaf, 0x25 },
++	{ 0x5eb3, 0x1b },
++	{ 0x5eb7, 0x19 },
++	{ 0x5ebd, 0x41 },
++	{ 0x5ec9, 0x19 },
++	{ 0x5ecf, 0x9e },
++	{ 0x5ed5, 0x52 },
++	{ 0x5edf, 0x19 },
++	{ 0x5ee3, 0x2d },
++	{ 0x5ee5, 0x5a },
++	{ 0x5ee7, 0x41 },
++	{ 0x5eef, 0xc8 },
++	{ 0x5ef1, 0x25 },
++	{ 0x5ef5, 0x11 },
++	{ 0x5ef9, 0x19 },
++	{ 0x5efd, 0xda },
++	{ 0x5eff, 0xcb },
++	{ 0x5f11, 0x19 },
++	{ 0x5f17, 0x2d },
++	{ 0x5f23, 0x19 },
++	{ 0x5f29, 0x2d },
++	{ 0x5f3b, 0xc8 },
++	{ 0x5f3d, 0x25 },
++	{ 0x5f41, 0x1b },
++	{ 0x5f45, 0x19 },
++	{ 0x5f4b, 0x41 },
++	{ 0x5f57, 0x19 },
++	{ 0x5f5d, 0x9e },
++	{ 0x5f63, 0x52 },
++	{ 0x5f6d, 0x19 },
++	{ 0x5f7f, 0x55 },
++	{ 0x5f83, 0x0e },
++	{ 0x5f87, 0x19 },
++	{ 0x5f93, 0x12 },
++	{ 0x6c06, 0xff },
++	{ 0x6c07, 0xff },
++	{ 0x6c0e, 0x00 },
++	{ 0x6c0f, 0x02 },
++	{ 0x6c11, 0xd9 },
++	{ 0x6c12, 0xff },
++	{ 0x6c13, 0xff },
++	{ 0x6c1a, 0x00 },
++	{ 0x6c1b, 0x02 },
++	{ 0x6c1d, 0xd9 },
++	{ 0x6c1e, 0xff },
++	{ 0x6c1f, 0xff },
++	{ 0x6c26, 0x00 },
++	{ 0x6c27, 0x02 },
++	{ 0x6c29, 0xd9 },
++	{ 0x6c2a, 0xff },
++	{ 0x6c2b, 0xff },
++	{ 0x6c32, 0x00 },
++	{ 0x6c33, 0x02 },
++	{ 0x6c35, 0xd9 },
++	{ 0x6c36, 0xff },
++	{ 0x6c37, 0xff },
++	{ 0x6c3e, 0x00 },
++	{ 0x6c3f, 0x02 },
++	{ 0x6c41, 0xd9 },
++	{ 0x6c42, 0xff },
++	{ 0x6c43, 0xff },
++	{ 0x6c4a, 0x00 },
++	{ 0x6c4b, 0x02 },
++	{ 0x6c4d, 0xd9 },
++	{ 0x6c4e, 0xff },
++	{ 0x6c4f, 0xff },
++	{ 0x6c5a, 0xff },
++	{ 0x6c5b, 0xff },
++	{ 0x6c66, 0xff },
++	{ 0x6c67, 0xff },
++	{ 0x6c72, 0xff },
++	{ 0x6c73, 0xff },
++	{ 0x6c7e, 0xff },
++	{ 0x6c7f, 0xff },
++	{ 0x6caa, 0x00 },
++	{ 0x6cab, 0x02 },
++	{ 0x6cad, 0xd9 },
++	{ 0x6cae, 0x00 },
++	{ 0x6caf, 0x02 },
++	{ 0x6cb1, 0xd9 },
++	{ 0x6cb2, 0x00 },
++	{ 0x6cb3, 0x02 },
++	{ 0x6cb5, 0xd9 },
++	{ 0x6cb6, 0x00 },
++	{ 0x6cb7, 0x02 },
++	{ 0x6cb9, 0xd9 },
++	{ 0x6cba, 0x00 },
++	{ 0x6cbb, 0x02 },
++	{ 0x6cbd, 0xd9 },
++	{ 0x6e3f, 0xde },
++	{ 0x6e47, 0xde },
++	{ 0x6e4f, 0xde },
++	{ 0x6e57, 0xde },
++	{ 0x6e5f, 0xde },
++	{ 0x6e67, 0xde },
++	{ 0x6eb3, 0xde },
++	{ 0x6eb7, 0xde },
++	{ 0x6ebb, 0xde },
++	{ 0x6ebf, 0xde },
++	{ 0x6ec3, 0xde },
++	{ 0x7476, 0x00 },
++	{ 0x7477, 0x00 },
++	{ 0x7478, 0x00 },
++	{ 0x7509, 0x00 },
++	{ 0x750b, 0x00 },
++	{ 0x7516, 0x01 },
++	{ 0x7524, 0x0c },
++	{ 0x7528, 0x02 },
++	{ 0x7530, 0x03 },
++	{ 0x7616, 0x0c },
++	{ 0x7619, 0x0c },
++	{ 0x761c, 0x0c },
++	{ 0x761d, 0x0c },
++	{ 0x761e, 0x0c },
++	{ 0x761f, 0x0c },
++	{ 0x7620, 0x00 },
++	{ 0x7623, 0x00 },
++	{ 0x7624, 0x00 },
++	{ 0x7625, 0x00 },
++	{ 0x7626, 0x00 },
++	{ 0x7627, 0x00 },
++	{ 0x7628, 0x00 },
++	{ 0x7629, 0x00 },
++	{ 0x762a, 0x00 },
++	{ 0x762b, 0x00 },
++	{ 0x762c, 0x00 },
++	{ 0x762d, 0x00 },
++	{ 0x762e, 0x00 },
++	{ 0x762f, 0x00 },
++	{ 0x7631, 0x07 },
++	{ 0x7632, 0x07 },
++	{ 0x7634, 0x07 },
++	{ 0x7635, 0x07 },
++	{ 0x76fc, 0x44 },
++	{ 0x76fd, 0x2a },
++	{ 0x76fe, 0x2c },
++	{ 0x76ff, 0x26 },
++	{ 0x7700, 0x43 },
++	{ 0x7701, 0x2a },
++	{ 0x7702, 0x2a },
++	{ 0x7703, 0x26 },
++	{ 0x7704, 0x2c },
++	{ 0x7705, 0x2a },
++	{ 0x7706, 0x2a },
++	{ 0x7707, 0x65 },
++	{ 0x7708, 0x44 },
++	{ 0x7709, 0x48 },
++	{ 0x770a, 0x40 },
++	{ 0x770b, 0x64 },
++	{ 0x770c, 0x44 },
++	{ 0x770d, 0x44 },
++	{ 0x770e, 0x40 },
++	{ 0x770f, 0x48 },
++	{ 0x7710, 0x44 },
++	{ 0x7711, 0x44 },
++	{ 0x7712, 0x45 },
++	{ 0x7713, 0x43 },
++	{ 0x7714, 0x47 },
++	{ 0x7715, 0x40 },
++	{ 0x7716, 0x42 },
++	{ 0x7717, 0x43 },
++	{ 0x7718, 0x43 },
++	{ 0x7719, 0x40 },
++	{ 0x771a, 0x47 },
++	{ 0x771b, 0x43 },
++	{ 0x771c, 0x43 },
++	{ 0x771d, 0x5d },
++	{ 0x771e, 0x43 },
++	{ 0x771f, 0x46 },
++	{ 0x7720, 0x40 },
++	{ 0x7721, 0x62 },
++	{ 0x7722, 0x43 },
++	{ 0x7723, 0x43 },
++	{ 0x7724, 0x40 },
++	{ 0x7725, 0x46 },
++	{ 0x7726, 0x43 },
++	{ 0x7727, 0x43 },
++	{ 0x7728, 0x41 },
++	{ 0x7729, 0x43 },
++	{ 0x772a, 0x3f },
++	{ 0x772b, 0x41 },
++	{ 0x772c, 0x41 },
++	{ 0x772d, 0x3f },
++	{ 0x772e, 0x43 },
++	{ 0x772f, 0x41 },
++	{ 0x7730, 0x41 },
++	{ 0x7731, 0x40 },
++	{ 0x7732, 0x42 },
++	{ 0x7733, 0x3f },
++	{ 0x7734, 0x40 },
++	{ 0x7735, 0x40 },
++	{ 0x7736, 0x3f },
++	{ 0x7737, 0x42 },
++	{ 0x7738, 0x40 },
++	{ 0x7739, 0x40 },
++	{ 0x773a, 0x40 },
++	{ 0x773b, 0x15 },
++	{ 0x773c, 0x16 },
++	{ 0x773d, 0x09 },
++	{ 0x773e, 0x3b },
++	{ 0x773f, 0x15 },
++	{ 0x7740, 0x15 },
++	{ 0x7741, 0x09 },
++	{ 0x7742, 0x16 },
++	{ 0x7743, 0x15 },
++	{ 0x7744, 0x15 },
++	{ 0x7745, 0x63 },
++	{ 0x7746, 0x2f },
++	{ 0x7747, 0x2f },
++	{ 0x7748, 0x19 },
++	{ 0x7749, 0x5d },
++	{ 0x774a, 0x2f },
++	{ 0x774b, 0x2f },
++	{ 0x774c, 0x19 },
++	{ 0x774d, 0x2f },
++	{ 0x774e, 0x2f },
++	{ 0x774f, 0x2f },
++	{ 0x7750, 0x45 },
++	{ 0x7751, 0x2f },
++	{ 0x7752, 0x2f },
++	{ 0x7753, 0x24 },
++	{ 0x7754, 0x43 },
++	{ 0x7755, 0x2f },
++	{ 0x7756, 0x2f },
++	{ 0x7757, 0x24 },
++	{ 0x7758, 0x2f },
++	{ 0x7759, 0x2f },
++	{ 0x775a, 0x2f },
++	{ 0x775b, 0x57 },
++	{ 0x775c, 0x39 },
++	{ 0x775d, 0x36 },
++	{ 0x775e, 0x32 },
++	{ 0x775f, 0x64 },
++	{ 0x7760, 0x39 },
++	{ 0x7761, 0x39 },
++	{ 0x7762, 0x32 },
++	{ 0x7763, 0x36 },
++	{ 0x7764, 0x39 },
++	{ 0x7765, 0x39 },
++	{ 0x7766, 0x3b },
++	{ 0x7767, 0x3b },
++	{ 0x7768, 0x3b },
++	{ 0x7769, 0x3b },
++	{ 0x776a, 0x3b },
++	{ 0x776b, 0x3b },
++	{ 0x776c, 0x3b },
++	{ 0x776d, 0x3b },
++	{ 0x776e, 0x3b },
++	{ 0x776f, 0x41 },
++	{ 0x7770, 0x40 },
++	{ 0x7771, 0x3f },
++	{ 0x7772, 0x41 },
++	{ 0x7773, 0x41 },
++	{ 0x7774, 0x3f },
++	{ 0x7775, 0x40 },
++	{ 0x7776, 0x41 },
++	{ 0x7777, 0x41 },
++	{ 0x7778, 0x0f },
++	{ 0x7779, 0x0a },
++	{ 0x777a, 0x0a },
++	{ 0x777b, 0x0a },
++	{ 0x777c, 0x0f },
++	{ 0x777d, 0x0a },
++	{ 0x777e, 0x0a },
++	{ 0x777f, 0x0a },
++	{ 0x7780, 0x0a },
++	{ 0x7781, 0x0a },
++	{ 0x7782, 0x0a },
++	{ 0x7783, 0x0f },
++	{ 0x7784, 0x0a },
++	{ 0x7785, 0x0a },
++	{ 0x7786, 0x0a },
++	{ 0x7787, 0x0f },
++	{ 0x7788, 0x0a },
++	{ 0x7789, 0x0a },
++	{ 0x778a, 0x0a },
++	{ 0x778b, 0x0a },
++	{ 0x778c, 0x0a },
++	{ 0x778d, 0x0a },
++	{ 0x778e, 0x14 },
++	{ 0x778f, 0x0a },
++	{ 0x7790, 0x0a },
++	{ 0x7791, 0x0a },
++	{ 0x7792, 0x0f },
++	{ 0x7793, 0x0a },
++	{ 0x7794, 0x0a },
++	{ 0x7795, 0x0a },
++	{ 0x7796, 0x0a },
++	{ 0x7797, 0x0a },
++	{ 0x7798, 0x0a },
++	{ 0x7799, 0x14 },
++	{ 0x779a, 0x0a },
++	{ 0x779b, 0x0a },
++	{ 0x779c, 0x0a },
++	{ 0x779d, 0x0f },
++	{ 0x779e, 0x0a },
++	{ 0x779f, 0x0a },
++	{ 0x77a0, 0x0a },
++	{ 0x77a1, 0x0a },
++	{ 0x77a2, 0x0a },
++	{ 0x77a3, 0x0a },
++	{ 0x77a4, 0x0a },
++	{ 0x77a5, 0x0a },
++	{ 0x77a6, 0x0a },
++	{ 0x77a7, 0x0a },
++	{ 0x77a8, 0x0a },
++	{ 0x77a9, 0x0a },
++	{ 0x77aa, 0x0a },
++	{ 0x77ab, 0x0a },
++	{ 0x77ac, 0x0a },
++	{ 0x77ad, 0x0b },
++	{ 0x77ae, 0x0a },
++	{ 0x77af, 0x0a },
++	{ 0x77b0, 0x0b },
++	{ 0x77b1, 0x0b },
++	{ 0x77b2, 0x0a },
++	{ 0x77b3, 0x0a },
++	{ 0x77b4, 0x0b },
++	{ 0x77b5, 0x0b },
++	{ 0x77f4, 0x01 },
++	{ 0x77f5, 0x01 },
++	{ 0x77f6, 0x01 },
++	{ 0x77f8, 0x01 },
++	{ 0x77f9, 0x01 },
++	{ 0x77fb, 0x01 },
++	{ 0x77fc, 0x01 },
++	{ 0x7814, 0x2a },
++	{ 0x7815, 0x01 },
++	{ 0x7816, 0x01 },
++	{ 0x7818, 0x2a },
++	{ 0x7819, 0x01 },
++	{ 0x781a, 0x01 },
++	{ 0x781c, 0x01 },
++	{ 0x781d, 0x01 },
++	{ 0x781e, 0x01 },
++	{ 0x781f, 0x2a },
++	{ 0x7820, 0x01 },
++	{ 0x7821, 0x01 },
++	{ 0x7823, 0x2a },
++	{ 0x7824, 0x01 },
++	{ 0x7825, 0x01 },
++	{ 0x7827, 0x01 },
++	{ 0x7828, 0x01 },
++	{ 0x7829, 0x01 },
++	{ 0x782a, 0x2a },
++	{ 0x782b, 0x0a },
++	{ 0x782c, 0x0a },
++	{ 0x782e, 0x2a },
++	{ 0x782f, 0x0a },
++	{ 0x7830, 0x0a },
++	{ 0x7832, 0x0a },
++	{ 0x7833, 0x0a },
++	{ 0x7834, 0x0a },
++	{ 0x7835, 0x2a },
++	{ 0x7836, 0x19 },
++	{ 0x7837, 0x19 },
++	{ 0x7838, 0x2a },
++	{ 0x7839, 0x2a },
++	{ 0x783a, 0x19 },
++	{ 0x783b, 0x19 },
++	{ 0x783c, 0x2a },
++	{ 0x783d, 0x19 },
++	{ 0x783e, 0x19 },
++	{ 0x783f, 0x19 },
++	{ 0x7840, 0x1d },
++	{ 0x7841, 0x1d },
++	{ 0x7842, 0x2a },
++	{ 0x7843, 0x1d },
++	{ 0x7844, 0x1d },
++	{ 0x7845, 0x2a },
++	{ 0x7846, 0x1d },
++	{ 0x7847, 0x1d },
++	{ 0x7848, 0x1d },
++	{ 0x7849, 0x2a },
++	{ 0x784a, 0x2a },
++	{ 0x784b, 0x2a },
++	{ 0x784c, 0x2a },
++	{ 0x784d, 0x2a },
++	{ 0x784e, 0x2a },
++	{ 0x784f, 0x2a },
++	{ 0x7850, 0x2a },
++	{ 0x7851, 0x2a },
++	{ 0x7853, 0x50 },
++	{ 0x7856, 0x50 },
++	{ 0x7857, 0x50 },
++	{ 0x785a, 0x50 },
++	{ 0x785b, 0x50 },
++	{ 0x785d, 0x50 },
++	{ 0x7860, 0x50 },
++	{ 0x7861, 0x50 },
++	{ 0x7864, 0x50 },
++	{ 0x7865, 0x50 },
++	{ 0x7867, 0x50 },
++	{ 0x786a, 0x50 },
++	{ 0x786b, 0x50 },
++	{ 0x7902, 0x15 },
++	{ 0x7904, 0x13 },
++	{ 0x7905, 0x15 },
++	{ 0x7908, 0x13 },
++	{ 0x7909, 0x08 },
++	{ 0x790b, 0x11 },
++	{ 0x790d, 0x0c },
++	{ 0x790e, 0x08 },
++	{ 0x790f, 0x08 },
++	{ 0x7912, 0x0b },
++	{ 0x7919, 0x06 },
++	{ 0x791e, 0x06 },
++	{ 0x791f, 0x06 },
++	{ 0x7929, 0x00 },
++	{ 0x792e, 0x00 },
++	{ 0x792f, 0x00 },
++	{ 0x7a2a, 0x19 },
++	{ 0x7a2b, 0xf1 },
++	{ 0x7a2c, 0x0f },
++	{ 0x7a48, 0x0f },
++	{ 0x7a49, 0x01 },
++	{ 0x7a4a, 0x03 },
++	{ 0x7a51, 0x09 },
++	{ 0x7a58, 0x0f },
++	{ 0x7a5d, 0x32 },
++	{ 0x7a63, 0x32 },
++	{ 0x7a6b, 0x3e },
++	{ 0x7a71, 0x3e },
++	{ 0x7aad, 0x99 },
++	{ 0x7ab3, 0x99 },
++	{ 0x7abb, 0xa5 },
++	{ 0x7ac1, 0xa5 },
++	{ 0x7afd, 0x66 },
++	{ 0x7b05, 0x72 },
++	{ 0x7b26, 0x12 },
++	{ 0x7b27, 0x12 },
++	{ 0x7b28, 0x12 },
++	{ 0x7b29, 0x12 },
++	{ 0x7b2a, 0x12 },
++	{ 0x7b2b, 0x12 },
++	{ 0x7b2c, 0x12 },
++	{ 0x7b2d, 0x12 },
++	{ 0x7b2e, 0x12 },
++	{ 0x7b2f, 0x12 },
++	{ 0x7b30, 0x12 },
++	{ 0x7b31, 0x12 },
++	{ 0x7b32, 0x12 },
++	{ 0x7b33, 0x12 },
++	{ 0x7b34, 0x12 },
++	{ 0x7b35, 0x12 },
++	{ 0x7b36, 0x12 },
++	{ 0x7b37, 0x12 },
++	{ 0x7b38, 0x12 },
++	{ 0x7b39, 0x12 },
++	{ 0x7b3a, 0x12 },
++	{ 0x7b3b, 0x12 },
++	{ 0x7b3c, 0x12 },
++	{ 0x7b3d, 0x12 },
++	{ 0x7b3e, 0x12 },
++	{ 0x7b3f, 0x12 },
++	{ 0x7b40, 0x12 },
++	{ 0x7b41, 0x12 },
++	{ 0x7b42, 0x12 },
++	{ 0x7b43, 0x12 },
++	{ 0x7b44, 0x12 },
++	{ 0x7b45, 0x12 },
++	{ 0x7b46, 0x12 },
++	{ 0x7b47, 0x12 },
++	{ 0x7b48, 0x12 },
++	{ 0x7b49, 0x12 },
++	{ 0x7b4a, 0x12 },
++	{ 0x7b4b, 0x12 },
++	{ 0x7b4c, 0x12 },
++	{ 0x7b4d, 0x12 },
++	{ 0x7c73, 0x0b },
++	{ 0x7c74, 0x0b },
++	{ 0x7c75, 0x0b },
++	{ 0x7c76, 0x0b },
++	{ 0x7c77, 0x0b },
++	{ 0x7c78, 0x0b },
++	{ 0x7c79, 0x0b },
++	{ 0x7c7c, 0x0b },
++	{ 0x7c7d, 0x0b },
++	{ 0x7c7e, 0x0b },
++	{ 0x7c7f, 0x0b },
++	{ 0x7c80, 0x0b },
++	{ 0x7c81, 0x0b },
++	{ 0x7c83, 0x0b },
++	{ 0x7c84, 0x0b },
++	{ 0x7c85, 0x0b },
++	{ 0x7c86, 0x0b },
++	{ 0x7c87, 0x0b },
++	{ 0x7c88, 0x0b },
++	{ 0x7ca5, 0x01 },
++	{ 0x7caa, 0x01 },
++	{ 0x7cb0, 0x01 },
++	{ 0x7cb5, 0x01 },
++	{ 0x7cbb, 0x01 },
++	{ 0x7cc0, 0x01 },
++	{ 0x7cd1, 0x01 },
++	{ 0x7cd6, 0x01 },
++	{ 0x7cdc, 0x01 },
++	{ 0x7ce1, 0x01 },
++	{ 0x7ce7, 0x01 },
++	{ 0x7cec, 0x01 },
++	{ 0x90b3, 0x80 },
++	{ 0x974a, 0x09 },
++	{ 0x974b, 0x08 },
++	{ 0x9752, 0x0e },
++	{ 0x9753, 0xb4 },
++	{ 0x975b, 0x0c },
++	{ 0x9762, 0x09 },
++	{ 0x9763, 0x08 },
++	{ 0x976a, 0x09 },
++	{ 0x976b, 0x08 },
++	{ 0x9772, 0x0f },
++	{ 0x9773, 0x7c },
++	{ 0x978a, 0x09 },
++	{ 0x978b, 0xe8 },
++	{ 0xdda9, 0x4e },
++	{ 0xde8d, 0x01 },
++	{ 0xe24e, 0x00 },
++	{ 0x7854, 0x50 },
++	{ 0x7859, 0x50 },
++	{ 0x785e, 0x50 },
++	{ 0x7863, 0x50 },
++	{ 0x7869, 0x50 },
++	{ 0x7a5e, 0x00 },
++	{ 0x7a5f, 0x32 },
++	{ 0x7a66, 0x00 },
++	{ 0x7a67, 0x32 },
++	{ 0x7a6c, 0x00 },
++	{ 0x7a6d, 0x3e },
++	{ 0x7a74, 0x00 },
++	{ 0x7a75, 0x3e },
++	{ 0x7aae, 0x00 },
++	{ 0x7aaf, 0x99 },
++	{ 0x7ab6, 0x00 },
++	{ 0x7ab7, 0x99 },
++	{ 0x7abc, 0x00 },
++	{ 0x7abd, 0xa5 },
++	{ 0x7ac4, 0x00 },
++	{ 0x7ac5, 0xa5 },
++	{ 0x7b00, 0x00 },
++	{ 0x7b01, 0x66 },
++	{ 0x7b08, 0x00 },
++	{ 0x7b09, 0x72 },
++	{ 0x7ca6, 0x01 },
++	{ 0x7ca9, 0x01 },
++	{ 0x7cac, 0x01 },
++	{ 0x7cad, 0x01 },
++	{ 0x7cae, 0x01 },
++	{ 0x7cb1, 0x01 },
++	{ 0x7cb4, 0x01 },
++	{ 0x7cb7, 0x01 },
++	{ 0x7cb8, 0x01 },
++	{ 0x7cb9, 0x01 },
++	{ 0x7cbc, 0x01 },
++	{ 0x7cbf, 0x01 },
++	{ 0x7cc2, 0x01 },
++	{ 0x7cc3, 0x01 },
++	{ 0x7cc4, 0x01 },
++	{ 0x7cd2, 0x01 },
++	{ 0x7cd5, 0x01 },
++	{ 0x7cd8, 0x01 },
++	{ 0x7cd9, 0x01 },
++	{ 0x7cda, 0x01 },
++	{ 0x7cdd, 0x01 },
++	{ 0x7ce0, 0x01 },
++	{ 0x7ce3, 0x01 },
++	{ 0x7ce4, 0x01 },
++	{ 0x7ce5, 0x01 },
++	{ 0x7ce8, 0x01 },
++	{ 0x7ceb, 0x01 },
++	{ 0x7cee, 0x01 },
++	{ 0x7cef, 0x01 },
++	{ 0x7cf0, 0x01 },
++	{ 0xab30, 0x00 },
++	{ 0xab31, 0x3c },
++	{ 0xab32, 0x00 },
++	{ 0xab33, 0x3c },
++	{ 0xab34, 0x00 },
++	{ 0xab35, 0x3c },
++	{ 0xae24, 0x01 },
++	{ 0xae25, 0x61 },
++	{ 0xae26, 0x01 },
++	{ 0xae27, 0xdf },
++	{ 0xae28, 0x02 },
++	{ 0xae29, 0xd0 },
++	{ 0xab55, 0x23 },
++	{ 0xab57, 0x23 },
++	{ 0xab59, 0x23 },
++	{ 0xab5b, 0x0a },
++	{ 0xab5d, 0x0a },
++	{ 0xab5f, 0x0a },
++	{ 0xab73, 0x23 },
++	{ 0xab75, 0x23 },
++	{ 0xab77, 0x23 },
++	{ 0xab79, 0x0a },
++	{ 0xab7b, 0x0a },
++	{ 0xab7d, 0x0a },
++	{ 0x0d08, 0x00 },
++};
++
++static const struct imx882_reg imx882_preview_regs[] = {
++	{ 0x0112, 0x0a },
++	{ 0x0113, 0x0a },
++	{ 0x0114, 0x02 },
++	{ 0x0342, 0x1d },
++	{ 0x0343, 0x4c },
++	{ 0x3850, 0x00 },
++	{ 0x3851, 0xcd },
++	{ 0x0340, 0x0f },
++	{ 0x0341, 0x3c },
++	{ 0x0344, 0x00 },
++	{ 0x0345, 0x00 },
++	{ 0x0346, 0x00 },
++	{ 0x0347, 0x40 },
++	{ 0x0348, 0x1f },
++	{ 0x0349, 0xff },
++	{ 0x034a, 0x17 },
++	{ 0x034b, 0xbf },
++	{ 0x0900, 0x01 },
++	{ 0x0901, 0x22 },
++	{ 0x0902, 0x00 },
++	{ 0x3005, 0x02 },
++	{ 0x3006, 0x02 },
++	{ 0x3140, 0x0a },
++	{ 0x3144, 0x00 },
++	{ 0x3148, 0x04 },
++	{ 0x31c0, 0x41 },
++	{ 0x31c1, 0x41 },
++	{ 0x3205, 0x00 },
++	{ 0x323c, 0x01 },
++	{ 0x39ac, 0x01 },
++	{ 0x0408, 0x00 },
++	{ 0x0409, 0x30 },
++	{ 0x040a, 0x00 },
++	{ 0x040b, 0x04 },
++	{ 0x040c, 0x0f },
++	{ 0x040d, 0xa0 },
++	{ 0x040e, 0x0b },
++	{ 0x040f, 0xb8 },
++	{ 0x034c, 0x0f },
++	{ 0x034d, 0xa0 },
++	{ 0x034e, 0x0b },
++	{ 0x034f, 0xb8 },
++	{ 0x0301, 0x05 },
++	{ 0x0303, 0x02 },
++	{ 0x0305, 0x04 },
++	{ 0x0306, 0x01 },
++	{ 0x0307, 0x6e },
++	{ 0x030b, 0x02 },
++	{ 0x030d, 0x06 },
++	{ 0x030e, 0x01 },
++	{ 0x030f, 0xff },
++	{ 0x3104, 0x01 },
++	{ 0x38b0, 0x03 },
++	{ 0x38b1, 0xff },
++	{ 0x38b4, 0x03 },
++	{ 0x38b5, 0xff },
++	{ 0x38b8, 0x03 },
++	{ 0x38b9, 0xff },
++	{ 0x38bc, 0x03 },
++	{ 0x38bd, 0xff },
++	{ 0x38d8, 0x14 },
++	{ 0x38e2, 0x00 },
++	{ 0x38e3, 0x00 },
++	{ 0x38e4, 0x00 },
++	{ 0x38e5, 0x00 },
++	{ 0x38e6, 0x00 },
++	{ 0x38e7, 0x00 },
++	{ 0x0202, 0x03 },
++	{ 0x0203, 0xe8 },
++	{ 0x0204, 0x13 },
++	{ 0x0205, 0x34 },
++	{ 0x020e, 0x01 },
++	{ 0x020f, 0x00 },
++	{ 0x3103, 0x00 },
++	{ 0x3422, 0x01 },
++	{ 0x3423, 0xfc },
++	{ 0x30a4, 0x00 },
++	{ 0x30a6, 0x00 },
++	{ 0x30f2, 0x01 },
++	{ 0x30f3, 0x01 },
++	{ 0x30a5, 0x30 },
++	{ 0x30a7, 0x30 },
++	{ 0x30a2, 0x00 },
++	{ 0x30f1, 0x01 },
++	{ 0x30a3, 0x30 },
++	{ 0x38a0, 0x00 },
++	{ 0x38a1, 0x0a },
++	{ 0x38a2, 0x00 },
++	{ 0x38a3, 0x76 },
++	{ 0x38a8, 0x00 },
++	{ 0x38a9, 0x0a },
++	{ 0x38aa, 0x00 },
++	{ 0x38ab, 0x76 },
++	{ 0x38d0, 0x01 },
++	{ 0x38d1, 0x1a },
++	{ 0x38d2, 0x01 },
++	{ 0x38d3, 0x4a },
++	{ 0x3b00, 0x07 },
++	{ 0x3b01, 0x34 },
++	{ 0x3b04, 0x07 },
++	{ 0x3b05, 0xd4 },
++	{ 0x38e0, 0x02 },
++	{ 0x38e1, 0x42 },
++};
++
++static const struct imx882_reg imx882_video_regs[] = {
++	{ 0x0112, 0x0a },
++	{ 0x0113, 0x0a },
++	{ 0x0114, 0x02 },
++	{ 0x0342, 0x1d },
++	{ 0x0343, 0x4c },
++	{ 0x3850, 0x00 },
++	{ 0x3851, 0xcd },
++	{ 0x0340, 0x0f },
++	{ 0x0341, 0x3c },
++	{ 0x0344, 0x00 },
++	{ 0x0345, 0x00 },
++	{ 0x0346, 0x03 },
++	{ 0x0347, 0x00 },
++	{ 0x0348, 0x1f },
++	{ 0x0349, 0xff },
++	{ 0x034a, 0x14 },
++	{ 0x034b, 0xff },
++	{ 0x0900, 0x01 },
++	{ 0x0901, 0x22 },
++	{ 0x0902, 0x00 },
++	{ 0x3005, 0x02 },
++	{ 0x3006, 0x02 },
++	{ 0x3140, 0x0a },
++	{ 0x3144, 0x00 },
++	{ 0x3148, 0x04 },
++	{ 0x31c0, 0x41 },
++	{ 0x31c1, 0x41 },
++	{ 0x3205, 0x00 },
++	{ 0x323c, 0x01 },
++	{ 0x39ac, 0x01 },
++	{ 0x0408, 0x00 },
++	{ 0x0409, 0x00 },
++	{ 0x040a, 0x00 },
++	{ 0x040b, 0x00 },
++	{ 0x040c, 0x10 },
++	{ 0x040d, 0x00 },
++	{ 0x040e, 0x09 },
++	{ 0x040f, 0x00 },
++	{ 0x034c, 0x10 },
++	{ 0x034d, 0x00 },
++	{ 0x034e, 0x09 },
++	{ 0x034f, 0x00 },
++	{ 0x0301, 0x05 },
++	{ 0x0303, 0x02 },
++	{ 0x0305, 0x04 },
++	{ 0x0306, 0x01 },
++	{ 0x0307, 0x6e },
++	{ 0x030b, 0x02 },
++	{ 0x030d, 0x06 },
++	{ 0x030e, 0x01 },
++	{ 0x030f, 0xff },
++	{ 0x3104, 0x01 },
++	{ 0x38b0, 0x03 },
++	{ 0x38b1, 0xff },
++	{ 0x38b4, 0x03 },
++	{ 0x38b5, 0xff },
++	{ 0x38b8, 0x03 },
++	{ 0x38b9, 0xff },
++	{ 0x38bc, 0x03 },
++	{ 0x38bd, 0xff },
++	{ 0x38d8, 0x14 },
++	{ 0x38e2, 0x00 },
++	{ 0x38e3, 0x00 },
++	{ 0x38e4, 0x00 },
++	{ 0x38e5, 0x00 },
++	{ 0x38e6, 0x00 },
++	{ 0x38e7, 0x00 },
++	{ 0x0202, 0x03 },
++	{ 0x0203, 0xe8 },
++	{ 0x0204, 0x13 },
++	{ 0x0205, 0x34 },
++	{ 0x020e, 0x01 },
++	{ 0x020f, 0x00 },
++	{ 0x3103, 0x00 },
++	{ 0x3422, 0x01 },
++	{ 0x3423, 0xfc },
++	{ 0x30a4, 0x00 },
++	{ 0x30a6, 0x00 },
++	{ 0x30f2, 0x01 },
++	{ 0x30f3, 0x01 },
++	{ 0x30a5, 0x30 },
++	{ 0x30a7, 0x30 },
++	{ 0x30a2, 0x00 },
++	{ 0x30f1, 0x01 },
++	{ 0x30a3, 0x30 },
++	{ 0x38a0, 0x00 },
++	{ 0x38a1, 0x0a },
++	{ 0x38a2, 0x00 },
++	{ 0x38a3, 0x76 },
++	{ 0x38a8, 0x00 },
++	{ 0x38a9, 0x0a },
++	{ 0x38aa, 0x00 },
++	{ 0x38ab, 0x76 },
++	{ 0x38d0, 0x01 },
++	{ 0x38d1, 0x1a },
++	{ 0x38d2, 0x01 },
++	{ 0x38d3, 0x4a },
++	{ 0x3b00, 0x07 },
++	{ 0x3b01, 0x34 },
++	{ 0x3b04, 0x07 },
++	{ 0x3b05, 0xd4 },
++	{ 0x38e0, 0x02 },
++	{ 0x38e1, 0x42 },
++};
++
++struct imx882_mode {
++	unsigned int width, height;
++	const struct imx882_reg *regs;
++	unsigned int count;
++};
++
++static const struct imx882_mode imx882_modes[] = {
++	{ 4000, 3000, imx882_preview_regs, ARRAY_SIZE(imx882_preview_regs) },
++	{ 4096, 2304, imx882_video_regs, ARRAY_SIZE(imx882_video_regs) },
++};
+diff --git a/drivers/media/i2c/pd9302a.c b/drivers/media/i2c/pd9302a.c
+new file mode 100644
+index 0000000..49b9fd6
+--- /dev/null
++++ b/drivers/media/i2c/pd9302a.c
+@@ -0,0 +1,368 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Puya Semiconductor PD9302A voice coil motor driver
++ *
++ * The register sequence and motion limits are derived from the shipping
++ * Nothing/MediaTek driver. This implementation exposes only standard V4L2
++ * controls and runtime power management.
++ */
++
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++
++#define PD9302A_REG_REVISION		0x00
++#define PD9302A_REG_CONTROL		0x02
++#define PD9302A_REG_POSITION		0x03
++#define PD9302A_REG_CONFIG_1		0x06
++#define PD9302A_REG_CONFIG_2		0x07
++
++#define PD9302A_CONTROL_RESET		0x01
++#define PD9302A_CONTROL_ACTIVE		0x02
++#define PD9302A_CONTROL_STANDBY		0x20
++#define PD9302A_REVISION_F0		0xf0
++#define PD9302A_CONFIG_1_F0		0x10
++#define PD9302A_CONFIG_2_F0		0x6f
++#define PD9302A_CONFIG_1_DEFAULT	0x80
++#define PD9302A_CONFIG_2_DEFAULT	0x39
++
++#define PD9302A_MAX_FOCUS_POS		1023
++#define PD9302A_ORIGIN_FOCUS_POS	512
++#define PD9302A_MOVE_STEP		100
++#define PD9302A_MOVE_DELAY_US		5000
++#define PD9302A_POWER_DELAY_US		10000
++
++static const char * const pd9302a_supply_names[] = {
++	"vin",
++	"vdd",
++};
++
++struct pd9302a_device {
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_subdev sd;
++	struct v4l2_ctrl *focus;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(pd9302a_supply_names)];
++	u16 position;
++	bool position_valid;
++	bool active;
++};
++
++static inline struct pd9302a_device *to_pd9302a(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct pd9302a_device, sd);
++}
++
++static int pd9302a_write8(struct pd9302a_device *pd9302a, u8 reg, u8 value)
++{
++	struct i2c_client *client = v4l2_get_subdevdata(&pd9302a->sd);
++	u8 buf[] = { reg, value };
++	int ret;
++
++	ret = i2c_master_send(client, buf, sizeof(buf));
++	if (ret < 0)
++		return ret;
++	if (ret != sizeof(buf))
++		return -EIO;
++
++	return 0;
++}
++
++static int pd9302a_read8(struct pd9302a_device *pd9302a, u8 reg)
++{
++	struct i2c_client *client = v4l2_get_subdevdata(&pd9302a->sd);
++
++	return i2c_smbus_read_byte_data(client, reg);
++}
++
++static int pd9302a_set_position(struct pd9302a_device *pd9302a, u16 position)
++{
++	struct i2c_client *client = v4l2_get_subdevdata(&pd9302a->sd);
++	u8 buf[] = { PD9302A_REG_POSITION, position >> 8, position & 0xff };
++	int ret;
++
++	ret = i2c_master_send(client, buf, sizeof(buf));
++	if (ret < 0)
++		return ret;
++	if (ret != sizeof(buf))
++		return -EIO;
++
++	pd9302a->position = position;
++	pd9302a->position_valid = true;
++	return 0;
++}
++
++static int pd9302a_initialize(struct pd9302a_device *pd9302a)
++{
++	u8 config_1;
++	u8 config_2;
++	int revision;
++	int ret;
++
++	ret = pd9302a_write8(pd9302a, PD9302A_REG_CONTROL,
++			     PD9302A_CONTROL_RESET);
++	if (ret)
++		return ret;
++
++	ret = pd9302a_write8(pd9302a, PD9302A_REG_CONTROL, 0x00);
++	if (ret)
++		return ret;
++	usleep_range(100, 200);
++
++	ret = pd9302a_write8(pd9302a, PD9302A_REG_CONTROL,
++			     PD9302A_CONTROL_ACTIVE);
++	if (ret)
++		return ret;
++
++	revision = pd9302a_read8(pd9302a, PD9302A_REG_REVISION);
++	if (revision < 0)
++		return revision;
++
++	if (revision == PD9302A_REVISION_F0) {
++		config_1 = PD9302A_CONFIG_1_F0;
++		config_2 = PD9302A_CONFIG_2_F0;
++	} else {
++		config_1 = PD9302A_CONFIG_1_DEFAULT;
++		config_2 = PD9302A_CONFIG_2_DEFAULT;
++	}
++
++	ret = pd9302a_write8(pd9302a, PD9302A_REG_CONFIG_1, config_1);
++	if (ret)
++		return ret;
++	ret = pd9302a_write8(pd9302a, PD9302A_REG_CONFIG_2, config_2);
++	if (ret)
++		return ret;
++	usleep_range(100, 200);
++
++	return 0;
++}
++
++static int pd9302a_park(struct pd9302a_device *pd9302a)
++{
++	int position = pd9302a->position;
++	int ret;
++
++	if (!pd9302a->position_valid)
++		return 0;
++
++	while (abs(position - PD9302A_ORIGIN_FOCUS_POS) > PD9302A_MOVE_STEP) {
++		position += position < PD9302A_ORIGIN_FOCUS_POS ?
++			PD9302A_MOVE_STEP : -PD9302A_MOVE_STEP;
++		ret = pd9302a_set_position(pd9302a, position);
++		if (ret)
++			return ret;
++		usleep_range(PD9302A_MOVE_DELAY_US,
++			     PD9302A_MOVE_DELAY_US + 1000);
++	}
++
++	return pd9302a_set_position(pd9302a, PD9302A_ORIGIN_FOCUS_POS);
++}
++
++static int pd9302a_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct pd9302a_device *pd9302a = container_of(ctrl->handler,
++							 struct pd9302a_device, ctrls);
++
++	if (ctrl->id != V4L2_CID_FOCUS_ABSOLUTE)
++		return -EINVAL;
++
++	if (!pd9302a->active)
++		return -EHOSTDOWN;
++
++	return pd9302a_set_position(pd9302a, ctrl->val);
++}
++
++static const struct v4l2_ctrl_ops pd9302a_ctrl_ops = {
++	.s_ctrl = pd9302a_set_ctrl,
++};
++
++static int pd9302a_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
++{
++	return pm_runtime_resume_and_get(sd->dev);
++}
++
++static int pd9302a_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
++{
++	pm_runtime_put(sd->dev);
++	return 0;
++}
++
++static const struct v4l2_subdev_internal_ops pd9302a_internal_ops = {
++	.open = pd9302a_open,
++	.close = pd9302a_close,
++};
++
++static const struct v4l2_subdev_ops pd9302a_subdev_ops = { };
++
++static int pd9302a_suspend(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct pd9302a_device *pd9302a = to_pd9302a(sd);
++	int disable_ret;
++	int ret;
++
++	if (!pd9302a->active)
++		return 0;
++
++	ret = pd9302a_park(pd9302a);
++	if (ret)
++		dev_warn(dev, "failed to park lens: %d\n", ret);
++	else
++		ret = pd9302a_write8(pd9302a, PD9302A_REG_CONTROL,
++				     PD9302A_CONTROL_STANDBY);
++	if (ret)
++		dev_warn(dev, "failed to enter standby: %d\n", ret);
++
++	disable_ret = regulator_bulk_disable(ARRAY_SIZE(pd9302a_supply_names),
++					     pd9302a->supplies);
++	if (disable_ret)
++		return ret ? ret : disable_ret;
++
++	pd9302a->active = false;
++
++	return ret;
++}
++
++static int pd9302a_resume(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct pd9302a_device *pd9302a = to_pd9302a(sd);
++	int ret;
++
++	if (pd9302a->active)
++		return 0;
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(pd9302a_supply_names),
++				    pd9302a->supplies);
++	if (ret)
++		return ret;
++
++	usleep_range(PD9302A_POWER_DELAY_US, PD9302A_POWER_DELAY_US + 500);
++
++	ret = pd9302a_initialize(pd9302a);
++	if (ret)
++		goto disable_supplies;
++
++	pd9302a->active = true;
++	return 0;
++
++disable_supplies:
++	regulator_bulk_disable(ARRAY_SIZE(pd9302a_supply_names),
++			       pd9302a->supplies);
++	pd9302a->active = false;
++	return ret;
++}
++
++static void pd9302a_cleanup(struct pd9302a_device *pd9302a)
++{
++	v4l2_async_unregister_subdev(&pd9302a->sd);
++	v4l2_ctrl_handler_free(&pd9302a->ctrls);
++#if IS_ENABLED(CONFIG_MEDIA_CONTROLLER)
++	media_entity_cleanup(&pd9302a->sd.entity);
++#endif
++}
++
++static int pd9302a_probe(struct i2c_client *client)
++{
++	struct pd9302a_device *pd9302a;
++	unsigned int i;
++	int ret;
++
++	pd9302a = devm_kzalloc(&client->dev, sizeof(*pd9302a), GFP_KERNEL);
++	if (!pd9302a)
++		return -ENOMEM;
++
++	for (i = 0; i < ARRAY_SIZE(pd9302a_supply_names); i++)
++		pd9302a->supplies[i].supply = pd9302a_supply_names[i];
++
++	ret = devm_regulator_bulk_get(&client->dev,
++				      ARRAY_SIZE(pd9302a_supply_names),
++				      pd9302a->supplies);
++	if (ret)
++		return dev_err_probe(&client->dev, ret,
++				     "failed to get regulators\n");
++
++	v4l2_i2c_subdev_init(&pd9302a->sd, client, &pd9302a_subdev_ops);
++	pd9302a->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	pd9302a->sd.internal_ops = &pd9302a_internal_ops;
++#if IS_ENABLED(CONFIG_MEDIA_CONTROLLER)
++	pd9302a->sd.entity.function = MEDIA_ENT_F_LENS;
++#endif
++	pd9302a->position = PD9302A_ORIGIN_FOCUS_POS;
++
++	v4l2_ctrl_handler_init(&pd9302a->ctrls, 1);
++	pd9302a->focus = v4l2_ctrl_new_std(&pd9302a->ctrls,
++					   &pd9302a_ctrl_ops,
++					  V4L2_CID_FOCUS_ABSOLUTE, 0,
++					  PD9302A_MAX_FOCUS_POS, 1, 0);
++	if (pd9302a->ctrls.error) {
++		ret = pd9302a->ctrls.error;
++		goto free_ctrls;
++	}
++	pd9302a->sd.ctrl_handler = &pd9302a->ctrls;
++
++#if IS_ENABLED(CONFIG_MEDIA_CONTROLLER)
++	ret = media_entity_pads_init(&pd9302a->sd.entity, 0, NULL);
++	if (ret)
++		goto free_ctrls;
++#endif
++
++	ret = v4l2_async_register_subdev(&pd9302a->sd);
++	if (ret)
++		goto cleanup_entity;
++
++	ret = pm_runtime_set_suspended(&client->dev);
++	if (ret)
++		goto unregister_subdev;
++	pm_runtime_enable(&client->dev);
++
++	return 0;
++
++unregister_subdev:
++	v4l2_async_unregister_subdev(&pd9302a->sd);
++cleanup_entity:
++#if IS_ENABLED(CONFIG_MEDIA_CONTROLLER)
++	media_entity_cleanup(&pd9302a->sd.entity);
++#endif
++free_ctrls:
++	v4l2_ctrl_handler_free(&pd9302a->ctrls);
++	return ret;
++}
++
++static void pd9302a_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct pd9302a_device *pd9302a = to_pd9302a(sd);
++
++	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		pd9302a_suspend(&client->dev);
++	pd9302a_cleanup(pd9302a);
++}
++
++static const struct of_device_id pd9302a_of_match[] = {
++	{ .compatible = "puya,pd9302a" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pd9302a_of_match);
++
++static DEFINE_RUNTIME_DEV_PM_OPS(pd9302a_pm_ops, pd9302a_suspend,
++				 pd9302a_resume, NULL);
++
++static struct i2c_driver pd9302a_i2c_driver = {
++	.driver = {
++		.name = "pd9302a",
++		.of_match_table = pd9302a_of_match,
++		.pm = pm_ptr(&pd9302a_pm_ops),
++	},
++	.probe = pd9302a_probe,
++	.remove = pd9302a_remove,
++};
++module_i2c_driver(pd9302a_i2c_driver);
++
++MODULE_AUTHOR("xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>");
++MODULE_DESCRIPTION("Puya Semiconductor PD9302A VCM driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/platform/mediatek/Kconfig b/drivers/media/platform/mediatek/Kconfig
+index 84104e2..6e305e7 100644
+--- a/drivers/media/platform/mediatek/Kconfig
++++ b/drivers/media/platform/mediatek/Kconfig
+@@ -7,3 +7,5 @@ source "drivers/media/platform/mediatek/mdp/Kconfig"
+ source "drivers/media/platform/mediatek/vcodec/Kconfig"
+ source "drivers/media/platform/mediatek/vpu/Kconfig"
+ source "drivers/media/platform/mediatek/mdp3/Kconfig"
++
++source "drivers/media/platform/mediatek/seninf/Kconfig"
+diff --git a/drivers/media/platform/mediatek/Makefile b/drivers/media/platform/mediatek/Makefile
+index 38e6ba9..5da75fe 100644
+--- a/drivers/media/platform/mediatek/Makefile
++++ b/drivers/media/platform/mediatek/Makefile
+@@ -4,3 +4,4 @@ obj-y += mdp/
+ obj-y += vcodec/
+ obj-y += vpu/
+ obj-y += mdp3/
++obj-y += seninf/
+diff --git a/drivers/media/platform/mediatek/seninf/Kconfig b/drivers/media/platform/mediatek/seninf/Kconfig
+new file mode 100644
+index 0000000..0fe94e4
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/Kconfig
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config VIDEO_MT6878_SENINF_GRAPH
++	tristate "MT6878 SENINF resource and graph candidate"
++	depends on OF && COMMON_CLK && PM && PM_GENERIC_DOMAINS && NVMEM && REGULATOR
++	depends on VIDEO_DEV && MEDIA_CONTROLLER
++	select V4L2_FWNODE
++	help
++	  Resource-only C-PHY receiver subdevice for an explicitly described
++	  MT6878 camera graph. Checks the audited binned IMX882 packet contract.
++	  Does not enable receiver hardware, clocks, supplies, IRQs or DMA.
++	  Stream-on fails until the full PHY and capture path is implemented.
+diff --git a/drivers/media/platform/mediatek/seninf/Makefile b/drivers/media/platform/mediatek/seninf/Makefile
+new file mode 100644
+index 0000000..5548b22
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_VIDEO_MT6878_SENINF_GRAPH) += mt6878-seninf-graph.o
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-contract.h b/drivers/media/platform/mediatek/seninf/mt6878-seninf-contract.h
+new file mode 100644
+index 0000000..cc182f3
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-contract.h
+@@ -0,0 +1,51 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef MT6878_SENINF_CONTRACT_H
++#define MT6878_SENINF_CONTRACT_H
++
++#ifdef __KERNEL__
++#include <linux/errno.h>
++#else
++#include <errno.h>
++#endif
++
++/* Restricted to the two audited IMX882 binned modes, not a generic PHY. */
++static inline int mt6878_seninf_check_trios(unsigned int count,
++					 const unsigned int lanes[3])
++{
++	if (count != 3 || lanes[0] != 0 || lanes[1] != 1 || lanes[2] != 2)
++		return -EINVAL;
++	return 0;
++}
++
++struct mt6878_seninf_packet {
++	unsigned int vc;
++	unsigned int dt;
++	unsigned int length;
++};
++
++static inline int mt6878_seninf_check_packets(unsigned int width,
++	unsigned int height, unsigned int count,
++	const struct mt6878_seninf_packet packets[2])
++{
++	unsigned int raw = 0, pdaf = 0, i;
++	unsigned int raw_length, pdaf_length;
++
++	if (!((width == 4000 && height == 3000) ||
++	      (width == 4096 && height == 2304)) || count != 2)
++		return -EINVAL;
++	raw_length = width * height * 10 / 8;
++	pdaf_length = width * (height / 4) * 10 / 8;
++	for (i = 0; i < count; i++) {
++		if (packets[i].vc)
++			return -EINVAL;
++		if (packets[i].dt == 0x2b && packets[i].length == raw_length)
++			raw++;
++		else if (packets[i].dt == 0x30 && packets[i].length == pdaf_length)
++			pdaf++;
++		else
++			return -EINVAL;
++	}
++	return raw == 1 && pdaf == 1 ? 0 : -EINVAL;
++}
++
++#endif
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-graph.c b/drivers/media/platform/mediatek/seninf/mt6878-seninf-graph.c
+new file mode 100644
+index 0000000..d88cc94
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-graph.c
+@@ -0,0 +1,501 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Resource and media-graph contract only; no receiver register programming. */
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++
++#include "mt6878-seninf-contract.h"
++
++enum { SENINF_SINK, SENINF_SOURCE, SENINF_PADS };
++
++static const char * const mt6878_seninf_clock_names[] = {
++	"clk_cam_seninf", "clk_cam_cam", "clk_cam_camtg",
++	"clk_top_seninf", "clk_top_seninf1", "clk_top_seninf2",
++	"clk_top_seninf3", "clk_top_camtm", "clk_top_ap_step0",
++	"clk_top_ap_step1", "clk_top_ap_step2", "clk_top_ap_step3",
++};
++
++static const char * const mt6878_seninf_domain_names[] = {
++	"cam-main", "csi-rx",
++};
++
++struct mt6878_seninf {
++	struct v4l2_subdev sd;
++	struct v4l2_async_notifier notifier;
++	struct media_pad pads[SENINF_PADS];
++	/* Active-state and graph lifetime lock, never held across sensor calls. */
++	struct mutex lock;
++	struct v4l2_subdev *sensor;
++	unsigned int sensor_pad;
++	struct v4l2_mbus_config_mipi_csi2 cphy;
++	struct clk_bulk_data clocks[ARRAY_SIZE(mt6878_seninf_clock_names)];
++	struct device *domains[ARRAY_SIZE(mt6878_seninf_domain_names)];
++	struct regulator *vcore;
++	struct nvmem_cell *csi_efuse;
++	void __iomem *base;
++	void __iomem *analog;
++	int irq, tsrec_irq;
++	unsigned int csi_port;
++};
++
++static struct mt6878_seninf *to_seninf(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct mt6878_seninf, sd);
++}
++
++static int mt6878_seninf_init_state(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state)
++{
++	struct v4l2_mbus_framefmt *sink;
++
++	sink = v4l2_subdev_state_get_format(state, SENINF_SINK);
++	*sink = (struct v4l2_mbus_framefmt) {
++		.width = 4000, .height = 3000, .code = MEDIA_BUS_FMT_SRGGB10_1X10,
++		.field = V4L2_FIELD_NONE, .colorspace = V4L2_COLORSPACE_RAW,
++	};
++	*v4l2_subdev_state_get_format(state, SENINF_SOURCE) = *sink;
++	return 0;
++}
++
++static int mt6878_seninf_set_format(struct v4l2_subdev *sd,
++	struct v4l2_subdev_state *state, struct v4l2_subdev_format *format)
++{
++	struct v4l2_mbus_framefmt *sink;
++
++	if (format->pad >= SENINF_PADS || format->stream)
++		return -EINVAL;
++	sink = v4l2_subdev_state_get_format(state, SENINF_SINK);
++	if (format->pad == SENINF_SINK) {
++		if (format->format.code != MEDIA_BUS_FMT_SRGGB10_1X10 ||
++		    !((format->format.width == 4000 && format->format.height == 3000) ||
++		      (format->format.width == 4096 && format->format.height == 2304)))
++			return -EINVAL;
++		*sink = format->format;
++		sink->field = V4L2_FIELD_NONE;
++		sink->colorspace = V4L2_COLORSPACE_RAW;
++		*v4l2_subdev_state_get_format(state, SENINF_SOURCE) = *sink;
++	}
++	format->format = *sink;
++	return 0;
++}
++
++static int mt6878_seninf_check_sensor(struct mt6878_seninf *receiver,
++				    struct v4l2_subdev *sensor, unsigned int pad,
++				    struct v4l2_mbus_framefmt *format)
++{
++	struct v4l2_subdev_format sensor_format = {
++		.which = V4L2_SUBDEV_FORMAT_ACTIVE, .pad = pad,
++	};
++	struct v4l2_mbus_config bus;
++	struct v4l2_mbus_frame_desc desc;
++	struct mt6878_seninf_packet packets[2];
++	unsigned int i;
++	int ret;
++
++	ret = v4l2_subdev_call_state_active(sensor, pad, get_fmt, &sensor_format);
++	if (ret)
++		return ret;
++	if (sensor_format.format.code != MEDIA_BUS_FMT_SRGGB10_1X10 ||
++	    sensor_format.format.field != V4L2_FIELD_NONE)
++		return -EINVAL;
++	ret = v4l2_subdev_call(sensor, pad, get_mbus_config, pad, &bus);
++	if (ret)
++		return ret;
++	if (bus.type != V4L2_MBUS_CSI2_CPHY || bus.bus.mipi_csi2.num_data_lanes != 3)
++		return -EINVAL;
++	if (bus.bus.mipi_csi2.flags != receiver->cphy.flags ||
++	    bus.bus.mipi_csi2.lane_polarities[0] || receiver->cphy.lane_polarities[0])
++		return -EINVAL;
++	for (i = 0; i < 3; i++) {
++		if (bus.bus.mipi_csi2.data_lanes[i] != receiver->cphy.data_lanes[i] ||
++		    bus.bus.mipi_csi2.line_orders[i] != receiver->cphy.line_orders[i] ||
++		    bus.bus.mipi_csi2.lane_polarities[i + 1] !=
++		    receiver->cphy.lane_polarities[i + 1])
++			return -EINVAL;
++	}
++	ret = v4l2_subdev_call(sensor, pad, get_frame_desc, pad, &desc);
++	if (ret)
++		return ret;
++	if (desc.type != V4L2_MBUS_FRAME_DESC_TYPE_CSI2 || desc.num_entries != 2)
++		return -EINVAL;
++	for (i = 0; i < 2; i++) {
++		if (!(desc.entry[i].flags & V4L2_MBUS_FRAME_DESC_FL_LEN_MAX))
++			return -EINVAL;
++		if (desc.entry[i].stream)
++			return -EINVAL;
++		if (desc.entry[i].bus.csi2.dt == 0x2b &&
++		    ((desc.entry[i].flags & V4L2_MBUS_FRAME_DESC_FL_BLOB) ||
++		     desc.entry[i].pixelcode != MEDIA_BUS_FMT_SRGGB10_1X10))
++			return -EINVAL;
++		if (desc.entry[i].bus.csi2.dt == 0x30 &&
++		    !(desc.entry[i].flags & V4L2_MBUS_FRAME_DESC_FL_BLOB))
++			return -EINVAL;
++		packets[i] = (struct mt6878_seninf_packet) {
++			.vc = desc.entry[i].bus.csi2.vc,
++			.dt = desc.entry[i].bus.csi2.dt,
++			.length = desc.entry[i].length,
++		};
++	}
++	ret = mt6878_seninf_check_packets(sensor_format.format.width,
++					sensor_format.format.height, 2, packets);
++	if (!ret)
++		*format = sensor_format.format;
++	return ret;
++}
++
++static int mt6878_seninf_link_validate(struct media_link *link)
++{
++	struct v4l2_mbus_framefmt format, sink;
++	struct v4l2_subdev *sensor, *sd;
++	struct v4l2_subdev_state *state;
++	int ret;
++
++	if (link->sink->index != SENINF_SINK)
++		return -EINVAL;
++	if (!is_media_entity_v4l2_subdev(link->source->entity))
++		return -EINVAL;
++	sd = media_entity_to_v4l2_subdev(link->sink->entity);
++	sensor = media_entity_to_v4l2_subdev(link->source->entity);
++	/* Do not use generic link_validate's both-state lock: the sensor's
++	 * non-state get_frame_desc callback acquires its own control/state lock.
++	 */
++	ret = mt6878_seninf_check_sensor(to_seninf(sd), sensor,
++					link->source->index, &format);
++	if (ret)
++		return ret;
++	state = v4l2_subdev_lock_and_get_active_state(sd);
++	sink = *v4l2_subdev_state_get_format(state, SENINF_SINK);
++	v4l2_subdev_unlock_state(state);
++	return format.width == sink.width && format.height == sink.height &&
++		format.code == sink.code && format.field == sink.field ? 0 : -EPIPE;
++}
++
++static int mt6878_seninf_bound(struct v4l2_async_notifier *notifier,
++			     struct v4l2_subdev *sensor,
++			     struct v4l2_async_connection *connection)
++{
++	struct mt6878_seninf *receiver = container_of(notifier,
++		struct mt6878_seninf, notifier);
++	struct v4l2_subdev_state *state;
++	struct v4l2_mbus_framefmt format;
++	int pad, ret;
++
++	pad = media_entity_get_fwnode_pad(&sensor->entity,
++		connection->match.fwnode, MEDIA_PAD_FL_SOURCE);
++	if (pad < 0)
++		return pad;
++	ret = mt6878_seninf_check_sensor(receiver, sensor, pad, &format);
++	if (ret)
++		return dev_err_probe(receiver->sd.dev, ret,
++				     "sensor C-PHY/RAW10/PDAF contract mismatch\n");
++	ret = media_create_pad_link(&sensor->entity, pad, &receiver->sd.entity,
++				   SENINF_SINK, MEDIA_LNK_FL_IMMUTABLE |
++				   MEDIA_LNK_FL_ENABLED);
++	if (ret)
++		return ret;
++	state = v4l2_subdev_lock_and_get_active_state(&receiver->sd);
++	*v4l2_subdev_state_get_format(state, SENINF_SINK) = format;
++	*v4l2_subdev_state_get_format(state, SENINF_SOURCE) = format;
++	receiver->sensor = sensor;
++	receiver->sensor_pad = pad;
++	v4l2_subdev_unlock_state(state);
++	return 0;
++}
++
++static void mt6878_seninf_unbound(struct v4l2_async_notifier *notifier,
++				struct v4l2_subdev *sensor,
++				struct v4l2_async_connection *connection)
++{
++	struct mt6878_seninf *receiver = container_of(notifier,
++		struct mt6878_seninf, notifier);
++
++	mutex_lock(&receiver->lock);
++	receiver->sensor = NULL;
++	mutex_unlock(&receiver->lock);
++}
++
++static const struct v4l2_async_notifier_operations mt6878_seninf_notifier_ops = {
++	.bound = mt6878_seninf_bound,
++	.unbind = mt6878_seninf_unbound,
++};
++
++static int mt6878_seninf_stream(struct v4l2_subdev *sd, int enable)
++{
++	/* Do not forward stream-on to a sensor without PHY/mux/DMA programming. */
++	return enable ? -EOPNOTSUPP : 0;
++}
++
++static const struct v4l2_subdev_pad_ops mt6878_seninf_pad_ops = {
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = mt6878_seninf_set_format,
++};
++
++static const struct v4l2_subdev_video_ops mt6878_seninf_video_ops = {
++	.s_stream = mt6878_seninf_stream,
++};
++
++static const struct v4l2_subdev_ops mt6878_seninf_ops = {
++	.pad = &mt6878_seninf_pad_ops,
++	.video = &mt6878_seninf_video_ops,
++};
++
++static const struct v4l2_subdev_internal_ops mt6878_seninf_internal_ops = {
++	.init_state = mt6878_seninf_init_state,
++};
++
++static const struct media_entity_operations mt6878_seninf_entity_ops = {
++	.link_validate = mt6878_seninf_link_validate,
++	.get_fwnode_pad = v4l2_subdev_get_fwnode_pad_1_to_1,
++};
++
++static void mt6878_seninf_disable_pm(void *data)
++{
++	pm_runtime_disable(data);
++}
++
++static void mt6878_seninf_detach_domain(void *data)
++{
++	/* Resource-only attachment must not request domain power-off on cleanup. */
++	dev_pm_domain_detach(data, false);
++}
++
++static int mt6878_seninf_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt6878_seninf *receiver;
++	struct resource *resource;
++	struct fwnode_handle *endpoint;
++	struct fwnode_handle *source_endpoint, *remote;
++	struct v4l2_async_connection *connection;
++	struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_CSI2_CPHY };
++	u32 lanes[3];
++	const char *csi_port;
++	unsigned int i;
++	int ret;
++
++	if (of_count_phandle_with_args(dev->of_node, "power-domains",
++				      "#power-domain-cells") != 2 ||
++	    device_property_string_array_count(dev, "power-domain-names") != 2)
++		return dev_err_probe(dev, -EINVAL, "requires CAM_MAIN and CSI_RX owners\n");
++	/* SENINF routes packets; downstream RAW/CAMSV own the DMA/IOMMU ports. */
++	if (device_property_present(dev, "iommus"))
++		return dev_err_probe(dev, -EINVAL, "unexpected SENINF DMA ownership\n");
++	/* genpd attachment can apply a required OPP even without power-on.
++	 * The graph-only node must not request performance states yet.
++	 */
++	if (device_property_present(dev, "required-opps") ||
++	    device_property_present(dev, "operating-points-v2"))
++		return dev_err_probe(dev, -EOPNOTSUPP, "SENINF DVFS ownership not implemented\n");
++	if (!device_property_present(dev, "dvfsrc-vcore-supply"))
++		return dev_err_probe(dev, -EINVAL, "missing explicit VCORE supplier\n");
++	ret = device_property_read_string(dev, "csi-port", &csi_port);
++	if (ret || (strcmp(csi_port, "0") && strcmp(csi_port, "1")))
++		return dev_err_probe(dev, -EINVAL, "only full CSI ports 0/1 audited\n");
++	if (fwnode_graph_get_endpoint_count(dev_fwnode(dev), 0) != 2)
++		return dev_err_probe(dev, -EINVAL, "requires one sensor and one capture link\n");
++	receiver = devm_kzalloc(dev, sizeof(*receiver), GFP_KERNEL);
++	if (!receiver)
++		return -ENOMEM;
++	receiver->csi_port = csi_port[0] - '0';
++	resource = platform_get_resource_byname(pdev, IORESOURCE_MEM, "base");
++	if (!resource || resource_size(resource) != 0x18000)
++		return -EINVAL;
++	receiver->base = devm_ioremap_resource(dev, resource);
++	if (IS_ERR(receiver->base))
++		return PTR_ERR(receiver->base);
++	resource = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ana-rx");
++	if (!resource || resource_size(resource) != 0x30000)
++		return -EINVAL;
++	receiver->analog = devm_ioremap_resource(dev, resource);
++	if (IS_ERR(receiver->analog))
++		return PTR_ERR(receiver->analog);
++	receiver->irq = platform_get_irq_byname(pdev, "seninf-irq");
++	if (receiver->irq < 0)
++		return receiver->irq;
++	receiver->tsrec_irq = platform_get_irq_byname(pdev, "tsrec-irq");
++	if (receiver->tsrec_irq < 0)
++		return receiver->tsrec_irq;
++	if (receiver->irq == receiver->tsrec_irq)
++		return -EINVAL;
++	/* IRQs are not requested until an audited acknowledge path exists. */
++	if (device_property_string_array_count(dev, "clock-names") !=
++	    ARRAY_SIZE(mt6878_seninf_clock_names))
++		return -EINVAL;
++	if (of_count_phandle_with_args(dev->of_node, "clocks", "#clock-cells") !=
++	    ARRAY_SIZE(mt6878_seninf_clock_names))
++		return dev_err_probe(dev, -EINVAL, "unnamed SENINF clocks not supported\n");
++	for (i = 0; i < ARRAY_SIZE(mt6878_seninf_clock_names); i++)
++		receiver->clocks[i].id = mt6878_seninf_clock_names[i];
++	ret = devm_clk_bulk_get(dev, ARRAY_SIZE(receiver->clocks), receiver->clocks);
++	if (ret)
++		return dev_err_probe(dev, ret, "required SENINF clock unavailable\n");
++	receiver->vcore = devm_regulator_get(dev, "dvfsrc-vcore");
++	if (IS_ERR(receiver->vcore))
++		return dev_err_probe(dev, PTR_ERR(receiver->vcore), "VCORE owner unavailable\n");
++	receiver->csi_efuse = devm_nvmem_cell_get(dev, "rg_csi");
++	if (IS_ERR(receiver->csi_efuse))
++		return dev_err_probe(dev, PTR_ERR(receiver->csi_efuse), "CSI efuse unavailable\n");
++	for (i = 0; i < ARRAY_SIZE(receiver->domains); i++) {
++		receiver->domains[i] = dev_pm_domain_attach_by_name(dev,
++						mt6878_seninf_domain_names[i]);
++		if (IS_ERR_OR_NULL(receiver->domains[i]))
++			return dev_err_probe(dev, receiver->domains[i] ?
++				PTR_ERR(receiver->domains[i]) : -ENODEV,
++				"SENINF domain %s unavailable\n", mt6878_seninf_domain_names[i]);
++		ret = devm_add_action_or_reset(dev, mt6878_seninf_detach_domain,
++					     receiver->domains[i]);
++		if (ret)
++			return ret;
++	}
++	endpoint = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), SENINF_SINK, 0, 0);
++	if (!endpoint)
++		return -EINVAL;
++	source_endpoint = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev),
++							 SENINF_SOURCE, 0, 0);
++	if (!source_endpoint) {
++		ret = -EINVAL;
++		goto put_endpoint;
++	}
++	remote = fwnode_graph_get_remote_endpoint(source_endpoint);
++	fwnode_handle_put(source_endpoint);
++	if (!remote) {
++		ret = -EINVAL;
++		goto put_endpoint;
++	}
++	fwnode_handle_put(remote);
++	ret = fwnode_property_count_u32(endpoint, "data-lanes");
++	if (ret != ARRAY_SIZE(lanes)) {
++		ret = -EINVAL;
++		goto put_endpoint;
++	}
++	ret = fwnode_property_read_u32_array(endpoint, "data-lanes", lanes,
++					   ARRAY_SIZE(lanes));
++	if (!ret)
++		ret = mt6878_seninf_check_trios(ARRAY_SIZE(lanes), lanes);
++	if (!ret)
++		ret = v4l2_fwnode_endpoint_parse(endpoint, &ep);
++	if (ret)
++		goto put_endpoint;
++	if (ep.bus_type != V4L2_MBUS_CSI2_CPHY || ep.bus.mipi_csi2.num_data_lanes != 3) {
++		ret = -EINVAL;
++		goto put_endpoint;
++	}
++	receiver->cphy = ep.bus.mipi_csi2;
++	mutex_init(&receiver->lock);
++	v4l2_subdev_init(&receiver->sd, &mt6878_seninf_ops);
++	receiver->sd.owner = THIS_MODULE;
++	receiver->sd.dev = dev;
++	receiver->sd.fwnode = dev_fwnode(dev);
++	receiver->sd.state_lock = &receiver->lock;
++	receiver->sd.internal_ops = &mt6878_seninf_internal_ops;
++	receiver->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	receiver->sd.entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
++	receiver->sd.entity.ops = &mt6878_seninf_entity_ops;
++	snprintf(receiver->sd.name, sizeof(receiver->sd.name), "mt6878-seninf %s",
++		 dev_name(dev));
++	platform_set_drvdata(pdev, receiver);
++	receiver->pads[SENINF_SINK].flags = MEDIA_PAD_FL_SINK;
++	receiver->pads[SENINF_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&receiver->sd.entity, SENINF_PADS, receiver->pads);
++	if (ret)
++		goto destroy_lock;
++	ret = v4l2_subdev_init_finalize(&receiver->sd);
++	if (ret)
++		goto clean_entity;
++	v4l2_async_subdev_nf_init(&receiver->notifier, &receiver->sd);
++	receiver->notifier.ops = &mt6878_seninf_notifier_ops;
++	connection = v4l2_async_nf_add_fwnode_remote(&receiver->notifier, endpoint,
++						  struct v4l2_async_connection);
++	if (IS_ERR(connection)) {
++		ret = PTR_ERR(connection);
++		goto clean_notifier;
++	}
++	ret = v4l2_async_nf_register(&receiver->notifier);
++	if (ret)
++		goto clean_notifier;
++	ret = v4l2_async_register_subdev(&receiver->sd);
++	if (ret)
++		goto unregister_notifier;
++	ret = pm_runtime_set_suspended(dev);
++	if (ret) {
++		v4l2_async_unregister_subdev(&receiver->sd);
++		goto unregister_notifier;
++	}
++	pm_runtime_enable(dev);
++	ret = devm_add_action_or_reset(dev, mt6878_seninf_disable_pm, dev);
++	if (ret) {
++		v4l2_async_unregister_subdev(&receiver->sd);
++		goto unregister_notifier;
++	}
++	fwnode_handle_put(endpoint);
++	dev_info(dev, "resource/graph candidate registered; hardware streaming unavailable\n");
++	return 0;
++unregister_notifier:
++	v4l2_async_nf_unregister(&receiver->notifier);
++clean_notifier:
++	v4l2_async_nf_cleanup(&receiver->notifier);
++	v4l2_subdev_cleanup(&receiver->sd);
++clean_entity:
++	media_entity_cleanup(&receiver->sd.entity);
++destroy_lock:
++	mutex_destroy(&receiver->lock);
++put_endpoint:
++	fwnode_handle_put(endpoint);
++	return ret;
++}
++
++static void mt6878_seninf_remove(struct platform_device *pdev)
++{
++	struct mt6878_seninf *receiver = platform_get_drvdata(pdev);
++
++	v4l2_async_unregister_subdev(&receiver->sd);
++	v4l2_async_nf_unregister(&receiver->notifier);
++	v4l2_async_nf_cleanup(&receiver->notifier);
++	v4l2_subdev_cleanup(&receiver->sd);
++	media_entity_cleanup(&receiver->sd.entity);
++	mutex_destroy(&receiver->lock);
++}
++
++static int mt6878_seninf_runtime_resume(struct device *dev)
++{
++	/* The graph skeleton cannot power a PHY without audited DVFS/mux logic. */
++	return -EOPNOTSUPP;
++}
++
++static int mt6878_seninf_runtime_suspend(struct device *dev)
++{
++	return 0;
++}
++
++static const struct dev_pm_ops mt6878_seninf_pm = {
++	RUNTIME_PM_OPS(mt6878_seninf_runtime_suspend,
++		       mt6878_seninf_runtime_resume, NULL)
++};
++
++static const struct of_device_id mt6878_seninf_match[] = {
++	{ .compatible = "mediatek,mt6878-seninf-graph" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt6878_seninf_match);
++
++static struct platform_driver mt6878_seninf_driver = {
++	.probe = mt6878_seninf_probe,
++	.remove = mt6878_seninf_remove,
++	.driver = {
++		.name = "mt6878-seninf-graph",
++		.of_match_table = mt6878_seninf_match,
++		.pm = pm_ptr(&mt6878_seninf_pm),
++	},
++};
++module_platform_driver(mt6878_seninf_driver);
++MODULE_DESCRIPTION("MT6878 SENINF resource and V4L2 graph candidate");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-mux.h b/drivers/media/platform/mediatek/seninf/mt6878-seninf-mux.h
+new file mode 100644
+index 0000000..3c141e7
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-mux.h
+@@ -0,0 +1,263 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef MT6878_SENINF_MUX_H
++#define MT6878_SENINF_MUX_H
++
++#ifdef __KERNEL__
++#include <linux/errno.h>
++#else
++#include <errno.h>
++#endif
++
++/* Nothing 4.1 modules e96f60dc081ae3525ef43d4bcf0ee5ee97e53835:
++ * isp7sp/cam/mtk_csi_phy_3_1/mtk_cam-seninf-hw_phy_3_1.c:
++ * csirx_phyA_power_on, mtk_cam_seninf_set_mux_ctrl,
++ * mtk_cam_seninf_set_top_mux_ctrl, mtk_cam_seninf_mux and poweroff.
++ * Layout/counts: device ee2be53cb75670b548948636a0db1d1ff112bf12.
++ * This is a partial backend, NOT complete PHY/DMA initialization. There is
++ * deliberately no live MMIO adapter or invocation from graph probe/stream.
++ */
++enum mt6878_seninf_region { MT6878_SENINF_BASE, MT6878_SENINF_ANALOG };
++enum mt6878_seninf_action { MT6878_ANALOG_ON, MT6878_MUX_SETUP, MT6878_RECEIVER_OFF };
++
++struct mt6878_seninf_plan {
++	unsigned int port;       /* Full physical port 0/1, never split ports. */
++	unsigned int intf;       /* Allocated SENINF instance, zero based. */
++	unsigned int mux;        /* Allocated SENINF mux, zero based. */
++	unsigned int group;      /* Proven vendor VC_CH_GROUP 0..3. */
++	unsigned int pixel_mode; /* Proven route value, not inferred from width. */
++};
++
++struct mt6878_seninf_backend {
++	/* check must prove mapped ownership, core lock, held CAM_MAIN/CSI_RX,
++	 * actual clock/VCORE/calibration state and a stopped sensor. For ON,
++	 * all preceding csirx_phy_setting writes must already be complete.
++	 * For MUX, full PHY/MAC setup and allocated route must be complete.
++	 * For OFF, all associated CAMMUX and DMA users must already be quiesced.
++	 * No generic successful stub is a legitimate production implementation.
++	 */
++	int (*check)(void *context, enum mt6878_seninf_action action,
++		     const struct mt6878_seninf_plan *plan);
++	int (*read)(void *context, enum mt6878_seninf_region region,
++		    unsigned int offset, unsigned int *value);
++	int (*write)(void *context, enum mt6878_seninf_region region,
++		     unsigned int offset, unsigned int value);
++	int (*delay_us)(void *context, unsigned int delay);
++	void *context;
++	unsigned long base_size, analog_size;
++};
++
++struct mt6878_seninf_transaction {
++	unsigned int analog_attempted, mux_attempted, off_attempted;
++	unsigned int step;
++	int first_error;
++	unsigned int plan_bound;
++	struct mt6878_seninf_plan plan;
++};
++
++static inline int mt6878_seninf_error(struct mt6878_seninf_transaction *tx, int ret)
++{
++	if (ret && !tx->first_error)
++		tx->first_error = ret;
++	return ret;
++}
++
++static inline int mt6878_seninf_bind_plan(struct mt6878_seninf_transaction *tx,
++					const struct mt6878_seninf_plan *plan)
++{
++	if (tx->plan_bound &&
++	    (tx->plan.port != plan->port || tx->plan.intf != plan->intf ||
++	     tx->plan.mux != plan->mux || tx->plan.group != plan->group ||
++	     tx->plan.pixel_mode != plan->pixel_mode))
++		return -EINVAL;
++	tx->plan = *plan;
++	tx->plan_bound = 1;
++	return 0;
++}
++
++static inline int mt6878_seninf_validate_backend(
++	const struct mt6878_seninf_backend *io, const struct mt6878_seninf_plan *plan)
++{
++	if (!io || !plan || !io->check || !io->read || !io->write || !io->delay_us ||
++	    io->base_size < 0x18000 || io->analog_size < 0x30000 ||
++	    plan->port > 1 || plan->intf >= 12 || plan->mux >= 13 ||
++	    plan->group > 3 || plan->pixel_mode > 7)
++		return -EINVAL;
++	return 0;
++}
++
++static inline int mt6878_seninf_update(
++	const struct mt6878_seninf_backend *io, struct mt6878_seninf_transaction *tx,
++	enum mt6878_seninf_region region, unsigned int offset,
++	unsigned int mask, unsigned int value)
++{
++	unsigned long size = region == MT6878_SENINF_BASE ? io->base_size : io->analog_size;
++	unsigned int old;
++	int ret;
++
++	if (offset & 3 || size < 4 || offset > size - 4 || value & ~mask)
++		return mt6878_seninf_error(tx, -EINVAL);
++	tx->step++;
++	ret = io->read(io->context, region, offset, &old);
++	if (ret)
++		return mt6878_seninf_error(tx, ret);
++	ret = io->write(io->context, region, offset, (old & ~mask) | value);
++	return mt6878_seninf_error(tx, ret);
++}
++
++static inline int mt6878_seninf_delay(const struct mt6878_seninf_backend *io,
++	struct mt6878_seninf_transaction *tx, unsigned int microseconds)
++{
++	tx->step++;
++	return mt6878_seninf_error(tx, io->delay_us(io->context, microseconds));
++}
++
++static inline int mt6878_seninf_analog_half(
++	const struct mt6878_seninf_backend *io, struct mt6878_seninf_transaction *tx,
++	unsigned int offset, unsigned int enable)
++{
++	unsigned int bit;
++	int ret;
++
++	/* Keep the vendor's individual RMW order, not a guessed combined write. */
++	for (bit = 16; bit <= 21; bit++) {
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG,
++					 offset + 0x20, 1U << bit, 0);
++		if (ret)
++			return ret;
++	}
++	ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG, offset, 2, 0);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG, offset, 1, 0);
++	if (!ret)
++		ret = mt6878_seninf_delay(io, tx, 200);
++	if (ret || !enable)
++		return ret;
++	ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG, offset, 1, 1);
++	if (!ret)
++		ret = mt6878_seninf_delay(io, tx, 30);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG, offset, 2, 2);
++	if (!ret)
++		ret = mt6878_seninf_delay(io, tx, 1);
++	if (ret)
++		return ret;
++	for (bit = 16; bit <= 21; bit++) {
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_ANALOG,
++					 offset + 0x20, 1U << bit, 1U << bit);
++		if (ret)
++			return ret;
++	}
++	return mt6878_seninf_delay(io, tx, 1);
++}
++
++static inline int mt6878_seninf_analog_on(
++	const struct mt6878_seninf_backend *io, const struct mt6878_seninf_plan *plan,
++	struct mt6878_seninf_transaction *tx)
++{
++	int ret;
++
++	if (!tx)
++		return -EINVAL;
++	if (tx->analog_attempted || tx->off_attempted || tx->first_error)
++		return -EBUSY;
++	ret = mt6878_seninf_validate_backend(io, plan);
++	if (!ret)
++		ret = mt6878_seninf_bind_plan(tx, plan);
++	if (ret)
++		return ret;
++	tx->analog_attempted = 1;
++	ret = io->check(io->context, MT6878_ANALOG_ON, plan);
++	if (!ret)
++		ret = mt6878_seninf_analog_half(io, tx, plan->port * 0x8000, 1);
++	if (!ret)
++		ret = mt6878_seninf_analog_half(io, tx, plan->port * 0x8000 + 0x1000, 1);
++	return mt6878_seninf_error(tx, ret);
++}
++
++static inline int mt6878_seninf_mux_setup(
++	const struct mt6878_seninf_backend *io, const struct mt6878_seninf_plan *plan,
++	struct mt6878_seninf_transaction *tx)
++{
++	unsigned int base, old, shift;
++	int ret;
++
++	if (!tx)
++		return -EINVAL;
++	if (tx->mux_attempted || tx->off_attempted || tx->first_error)
++		return -EBUSY;
++	ret = mt6878_seninf_validate_backend(io, plan);
++	if (!ret)
++		ret = mt6878_seninf_bind_plan(tx, plan);
++	if (ret)
++		return ret;
++	tx->mux_attempted = 1;
++	ret = io->check(io->context, MT6878_MUX_SETUP, plan);
++	if (ret)
++		return mt6878_seninf_error(tx, ret);
++	base = 0x0d00 + 0x1000 * plan->mux;
++	/* get_mux: _mux -> _set_mux_ctrl -> _set_top_mux_ctrl. */
++	ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE, base, 1, 1);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE,
++					 base + 4, 0xf, 8 + plan->group);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE,
++					 base + 4, 0x700, plan->pixel_mode << 8);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE, base + 8, 8, 8);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE, base + 8, 0x10000, 0);
++	if (!ret)
++		ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE, base + 8, 0x20000, 0);
++	if (ret)
++		return ret;
++	tx->step++;
++	ret = io->read(io->context, MT6878_SENINF_BASE, base, &old);
++	if (!ret)
++		ret = io->write(io->context, MT6878_SENINF_BASE, base, old | 6);
++	if (!ret)
++		ret = io->write(io->context, MT6878_SENINF_BASE, base, old & ~6U);
++	if (ret)
++		return mt6878_seninf_error(tx, ret);
++	shift = (plan->mux % 4) * 8;
++	ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE,
++		0x10 + (plan->mux / 4) * 4, 0x1fU << shift, plan->intf << shift);
++	/* Caller still owes VC split, TSREC, CAMMUX routing and DMA. */
++	return ret;
++}
++
++static inline int mt6878_seninf_receiver_off(
++	const struct mt6878_seninf_backend *io, const struct mt6878_seninf_plan *plan,
++	struct mt6878_seninf_transaction *tx)
++{
++	int ret;
++
++	if (!tx)
++		return -EINVAL;
++	if (tx->off_attempted)
++		return -EBUSY;
++	ret = mt6878_seninf_validate_backend(io, plan);
++	if (!ret)
++		ret = mt6878_seninf_bind_plan(tx, plan);
++	if (ret)
++		return ret;
++	tx->off_attempted = 1;
++	ret = io->check(io->context, MT6878_RECEIVER_OFF, plan);
++	if (ret)
++		return mt6878_seninf_error(tx, ret);
++	/* disable_mux's local bit only: caller must already quiesce its CAMMUXes. */
++	ret = mt6878_seninf_update(io, tx, MT6878_SENINF_BASE,
++		0x0d00 + 0x1000 * plan->mux, 1, 0);
++	if (!ret) {
++		tx->step++;
++		ret = io->write(io->context, MT6878_SENINF_BASE,
++				0x0a00 + 0x1000 * plan->intf, 0);
++	}
++	if (!ret)
++		ret = mt6878_seninf_analog_half(io, tx, plan->port * 0x8000, 0);
++	if (!ret)
++		ret = mt6878_seninf_analog_half(io, tx, plan->port * 0x8000 + 0x1000, 0);
++	return mt6878_seninf_error(tx, ret);
++}
++
++#endif
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-data.h b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-data.h
+new file mode 100644
+index 0000000..5bdc4f5
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-data.h
+@@ -0,0 +1,427 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Register definitions: Copyright (c) 2020 MediaTek Inc. */
++/* Generated from Nothing modules e96f60dc081ae3525ef43d4bcf0ee5ee97e53835; do not edit. */
++static const struct mt6878_phy_op mt6878_phy_init[] = {
++	/* CDPHY_RX_ANA_1: RG_CSI0_BG_LPRX_VTL_SEL */
++	{ MT6878_SENINF_ANALOG, 0x4, 0x00000007U, 0, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_1: RG_CSI0_BG_LPRX_VTH_SEL */
++	{ MT6878_SENINF_ANALOG, 0x4, 0x00000070U, 4, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_BG_ALP_RX_VTL_SEL */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x07000000U, 24, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_BG_ALP_RX_VTH_SEL */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x70000000U, 28, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_1: RG_CSI0_BG_VREF_SEL */
++	{ MT6878_SENINF_ANALOG, 0x4, 0x00000f00U, 8, MT6878_PHY_LITERAL, 0x8 },
++	/* CDPHY_RX_ANA_1: RG_CSI0_CDPHY_EQ_DES_VREF_SEL */
++	{ MT6878_SENINF_ANALOG, 0x4, 0x00070000U, 16, MT6878_PHY_LITERAL, 0x2 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_BW */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000003U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_IS */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x0000000cU, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_DG0_EN */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_SR0 */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000f00U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0P_T0A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0N_T0B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x00001f00U, 8, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1P_T0C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0xc, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1N_T1A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0xc, 0x00001f00U, 8, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2P_T1B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x10, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2N_T1C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x10, 0x00001f00U, 8, MT6878_PHY_LITERAL, 0x10 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T0_CDR_FIRST_EDGE_EN */
++	{ MT6878_SENINF_ANALOG, 0x0, 0x00200000U, 21, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T1_CDR_FIRST_EDGE_EN */
++	{ MT6878_SENINF_ANALOG, 0x0, 0x00400000U, 22, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_CPHY_T0_CDR_SELF_CAL_EN */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x00010000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_CPHY_T1_CDR_SELF_CAL_EN */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x00020000U, 17, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x18, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x1c, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_AB_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x18, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_BC_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x18, 0x00001f00U, 8, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_CA_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x18, 0x001f0000U, 16, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_AB_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x1c, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_BC_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x1c, 0x00001f00U, 8, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_CA_WIDTH */
++	{ MT6878_SENINF_ANALOG, 0x1c, 0x001f0000U, 16, MT6878_PHY_LITERAL, 0xa },
++	/* CDPHY_RX_ANA_5: RG_CSI0_ULPS_IGNORE_EN */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x40000000U, 30, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_14: RG_CSI0_LDO_LP_EN */
++	{ MT6878_SENINF_ANALOG, 0x38, 0x01000000U, 24, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_8: RG_CSI0_RESERVE */
++	{ MT6878_SENINF_ANALOG, 0x20, 0x0000ffffU, 0, MT6878_PHY_LITERAL, 0x100 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_efuse[] = {
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0P_T0A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0x1b },
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0N_T0B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x8, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0x1b },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1P_T0C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0xc, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0x16 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1N_T1A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0xc, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0x16 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2P_T1B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x10, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0x11 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2N_T1C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x10, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0x11 },
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0P_T0A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x1008, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0xc },
++	/* CDPHY_RX_ANA_2: RG_CSI0_L0N_T0B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x1008, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0xc },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1P_T0C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x100c, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0x7 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_L1N_T1A_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x100c, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0x7 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2P_T1B_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x1010, 0x0000001fU, 0, MT6878_PHY_EFUSE, 0x2 },
++	/* CDPHY_RX_ANA_4: RG_CSI0_L2N_T1C_HSRT_CODE */
++	{ MT6878_SENINF_ANALOG, 0x1010, 0x00001f00U, 8, MT6878_PHY_EFUSE, 0x2 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_timing[] = {
++	/* DPHY_RX_DATA_LANE0_HS_PARAMETER: RG_CDPHY_RX_LD0_TRIO0_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2020, 0x03fc0000U, 18, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_DATA_LANE1_HS_PARAMETER: RG_CDPHY_RX_LD1_TRIO1_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2024, 0x03fc0000U, 18, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_DATA_LANE2_HS_PARAMETER: RG_CDPHY_RX_LD2_TRIO2_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2028, 0x03fc0000U, 18, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_DATA_LANE3_HS_PARAMETER: RG_CDPHY_RX_LD3_TRIO3_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x202c, 0x03fc0000U, 18, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_CLOCK_LANE0_HS_PARAMETER: RG_DPHY_RX_LC0_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2010, 0x00ff0000U, 16, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_CLOCK_LANE1_HS_PARAMETER: RG_DPHY_RX_LC1_HS_SETTLE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2014, 0x00ff0000U, 16, MT6878_PHY_SETTLE, 0x0 },
++	/* DPHY_RX_DATA_LANE0_HS_PARAMETER: RG_CDPHY_RX_LD0_TRIO0_HS_PREPARE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2020, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE1_HS_PARAMETER: RG_CDPHY_RX_LD1_TRIO1_HS_PREPARE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2024, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE2_HS_PARAMETER: RG_CDPHY_RX_LD2_TRIO2_HS_PREPARE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2028, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE3_HS_PARAMETER: RG_CDPHY_RX_LD3_TRIO3_HS_PREPARE_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x202c, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE0_HS_PARAMETER: RG_CDPHY_RX_LD0_TRIO0_HS_TRAIL_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2020, 0x0003ff00U, 8, MT6878_PHY_TRAIL, 0x0 },
++	/* DPHY_RX_DATA_LANE1_HS_PARAMETER: RG_CDPHY_RX_LD1_TRIO1_HS_TRAIL_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2024, 0x0003ff00U, 8, MT6878_PHY_TRAIL, 0x0 },
++	/* DPHY_RX_DATA_LANE2_HS_PARAMETER: RG_CDPHY_RX_LD2_TRIO2_HS_TRAIL_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x2028, 0x0003ff00U, 8, MT6878_PHY_TRAIL, 0x0 },
++	/* DPHY_RX_DATA_LANE3_HS_PARAMETER: RG_CDPHY_RX_LD3_TRIO3_HS_TRAIL_PARAMETER */
++	{ MT6878_SENINF_ANALOG, 0x202c, 0x0003ff00U, 8, MT6878_PHY_TRAIL, 0x0 },
++	/* DPHY_RX_DATA_LANE0_HS_PARAMETER: RG_CDPHY_RX_LD0_TRIO0_HS_TRAIL_EN */
++	{ MT6878_SENINF_ANALOG, 0x2020, 0x20000000U, 29, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE1_HS_PARAMETER: RG_CDPHY_RX_LD1_TRIO1_HS_TRAIL_EN */
++	{ MT6878_SENINF_ANALOG, 0x2024, 0x20000000U, 29, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE2_HS_PARAMETER: RG_CDPHY_RX_LD2_TRIO2_HS_TRAIL_EN */
++	{ MT6878_SENINF_ANALOG, 0x2028, 0x20000000U, 29, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_DATA_LANE3_HS_PARAMETER: RG_CDPHY_RX_LD3_TRIO3_HS_TRAIL_EN */
++	{ MT6878_SENINF_ANALOG, 0x202c, 0x20000000U, 29, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_CLOCK_LANE0_HS_PARAMETER: RG_DPHY_RX_LC0_HS_PREPARE_EN */
++	{ MT6878_SENINF_ANALOG, 0x2010, 0x10000000U, 28, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_CLOCK_LANE1_HS_PARAMETER: RG_DPHY_RX_LC1_HS_PREPARE_EN */
++	{ MT6878_SENINF_ANALOG, 0x2014, 0x10000000U, 28, MT6878_PHY_LITERAL, 0x0 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_post[] = {
++	/* CPHY_RX_DETECT_CTRL_POST: RG_CPHY_RX_DATA_VALID_POST_EN */
++	{ MT6878_SENINF_ANALOG, 0x3018, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x1 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_mac_top[] = {
++	/* CSIRX_MAC_TOP_CTRL: RG_8PIX_SHARE_16PIX_DATA */
++	{ MT6878_SENINF_ANALOG, 0x4000, 0x00010000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_TOP_PHY_CTRL_CSI0: PHY_SENINF_MUX0_DPHY_EN */
++	{ MT6878_SENINF_ANALOG, 0x4040, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_TOP_PHY_CTRL_CSI0: PHY_SENINF_MUX0_CPHY_EN */
++	{ MT6878_SENINF_ANALOG, 0x4040, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_TOP_PHY_CTRL_CSI0: RG_PHY_SENINF_MUX0_CPHY_MODE */
++	{ MT6878_SENINF_ANALOG, 0x4040, 0x00000300U, 8, MT6878_PHY_LITERAL, 0x0 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_mac_fixed[] = {
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_ECC_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_B2P_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_IMG_PACKET_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_SPEC_V2P0_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000020U, 5, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_MULTI_FRAME_VLD_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000080U, 7, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_MODE */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_LEN_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000200U, 9, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_DMY_EN */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x0000f000U, 12, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT_OPT */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x1f },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L0_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x50b8, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L1_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x50b8, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L2_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x50b8, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L3_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x50b8, 0x00000008U, 3, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_RAW8_PIXEL_DOUBLE */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00080000U, 19, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL2: RG_CSI2_DESKEW_BYPASS */
++	{ MT6878_SENINF_ANALOG, 0x5014, 0x01000000U, 24, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL2: RG_CSI2_SYNC_INIT_DESKEW_EN */
++	{ MT6878_SENINF_ANALOG, 0x5014, 0x02000000U, 25, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_SPARE: RG_CSI2_SPARE_0 */
++	{ MT6878_SENINF_ANALOG, 0x50f8, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_ECC_EN */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_B2P_EN */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_IMG_PACKET_EN */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_SPEC_V2P0_SEL */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000020U, 5, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_MULTI_FRAME_VLD_EN */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000080U, 7, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_MODE */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_LEN_SEL */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00000200U, 9, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_DMY_EN */
++	{ MT6878_SENINF_ANALOG, 0x6010, 0x0000f000U, 12, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT_OPT */
++	{ MT6878_SENINF_ANALOG, 0x6010, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT */
++	{ MT6878_SENINF_ANALOG, 0x6010, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x1f },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L0_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x60b8, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L1_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x60b8, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L2_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x60b8, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_G1_EN: RG_CSI2_DESKEW_FIFO_OVERFLOW_L3_IRQ_EN */
++	{ MT6878_SENINF_ANALOG, 0x60b8, 0x00000008U, 3, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_RAW8_PIXEL_DOUBLE */
++	{ MT6878_SENINF_ANALOG, 0x6004, 0x00080000U, 19, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL2: RG_CSI2_DESKEW_BYPASS */
++	{ MT6878_SENINF_ANALOG, 0x6014, 0x01000000U, 24, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL2: RG_CSI2_SYNC_INIT_DESKEW_EN */
++	{ MT6878_SENINF_ANALOG, 0x6014, 0x02000000U, 25, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_SPARE: RG_CSI2_SPARE_0 */
++	{ MT6878_SENINF_ANALOG, 0x60f8, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x0 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_mac[] = {
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_CPHY_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_EN: CSI2_LANE3_EN */
++	{ MT6878_SENINF_ANALOG, 0x5000, 0x00000008U, 3, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_EN: CSI2_LANE2_EN */
++	{ MT6878_SENINF_ANALOG, 0x5000, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_EN: CSI2_LANE1_EN */
++	{ MT6878_SENINF_ANALOG, 0x5000, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_EN: CSI2_LANE0_EN */
++	{ MT6878_SENINF_ANALOG, 0x5000, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_8_16_PIXEL_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00010000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_ECC_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_B2P_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_IMG_PACKET_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_SPEC_V2P0_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000020U, 5, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_MULTI_FRAME_VLD_EN */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000080U, 7, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_MODE */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_OPT: RG_CSI2_VS_OUTPUT_LEN_SEL */
++	{ MT6878_SENINF_ANALOG, 0x5004, 0x00000200U, 9, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x0000001fU, 0, MT6878_PHY_LITERAL, 0x1f },
++	/* CSIRX_MAC_CSI2_SIZE_CHK_CTRL0: full write */
++	{ MT6878_SENINF_ANALOG, 0x5300, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x2b0011 },
++	/* CSIRX_MAC_CSI2_SIZE_CHK_CTRL1: full write */
++	{ MT6878_SENINF_ANALOG, 0x5310, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x2b0111 },
++	/* CSIRX_MAC_CSI2_SIZE_CHK_CTRL2: full write */
++	{ MT6878_SENINF_ANALOG, 0x5320, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x2b0211 },
++	/* CSIRX_MAC_CSI2_SIZE_CHK_CTRL3: full write */
++	{ MT6878_SENINF_ANALOG, 0x5330, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x2c0011 },
++	/* CSIRX_MAC_CSI2_SIZE_CHK_CTRL4: full write */
++	{ MT6878_SENINF_ANALOG, 0x5340, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x2d0011 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_CYCLE_CNT_OPT */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_IRQ_EN: full write */
++	{ MT6878_SENINF_ANALOG, 0x50c0, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x80000000 },
++	/* CSIRX_MAC_CSI2_DBG_CTRL: RG_CSI2_DBG_PACKET_CNT_EN */
++	{ MT6878_SENINF_ANALOG, 0x50e0, 0x00020000U, 17, MT6878_PHY_LITERAL, 0x1 },
++	/* CSIRX_MAC_CSI2_HDR_MODE_0: RG_CSI2_HEADER_MODE */
++	{ MT6878_SENINF_ANALOG, 0x5008, 0x000000ffU, 0, MT6878_PHY_LITERAL, 0x2 },
++	/* CSIRX_MAC_CSI2_HDR_MODE_0: RG_CSI2_HEADER_LEN */
++	{ MT6878_SENINF_ANALOG, 0x5008, 0x00000700U, 8, MT6878_PHY_LITERAL, 0x4 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_DMY_CYCLE */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x0fff0000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_DMY_CNT */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0xf0000000U, 28, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_DMY_EN */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x0000f000U, 12, MT6878_PHY_LITERAL, 0x0 },
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_LRTE_EN */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x00000800U, 11, MT6878_PHY_LITERAL, 0x0 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_lrte_off[] = {
++	/* CSIRX_MAC_CSI2_RESYNC_MERGE_CTRL: RG_CSI2_RESYNC_LRTE_EN */
++	{ MT6878_SENINF_ANALOG, 0x5010, 0x00000800U, 11, MT6878_PHY_LITERAL, 0x0 },
++	/* CPHY_RX_CAL_ALP_CTRL: RG_CPHY_ALP_EN */
++	{ MT6878_SENINF_ANALOG, 0x3130, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x0 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_analog_setup[] = {
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_EN */
++	{ MT6878_SENINF_ANALOG, 0x0, 0x00100000U, 20, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_EN */
++	{ MT6878_SENINF_ANALOG, 0x1000, 0x00100000U, 20, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T0_HSMODE_EN */
++	{ MT6878_SENINF_ANALOG, 0x0, 0x00000040U, 6, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T1_HSMODE_EN */
++	{ MT6878_SENINF_ANALOG, 0x0, 0x00000080U, 7, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T0_HSMODE_EN */
++	{ MT6878_SENINF_ANALOG, 0x1000, 0x00000040U, 6, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_0: RG_CSI0_CPHY_T1_HSMODE_EN */
++	{ MT6878_SENINF_ANALOG, 0x1000, 0x00000080U, 7, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: full write */
++	{ MT6878_SENINF_ANALOG, 0x14, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x55 },
++	/* CDPHY_RX_ANA_5: full write */
++	{ MT6878_SENINF_ANALOG, 0x1014, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x55 },
++	/* CDPHY_RX_ANA_SETTING_0: full write */
++	{ MT6878_SENINF_ANALOG, 0xf0, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x322 },
++	/* CDPHY_RX_ANA_SETTING_0: full write */
++	{ MT6878_SENINF_ANALOG, 0x10f0, 0xffffffffU, 0, MT6878_PHY_WRITE, 0x322 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_EN */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_CSI0_ASYNC_OPTION */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x000000f0U, 4, MT6878_PHY_LITERAL, 0xc },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_PREPARE_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x000f0000U, 16, MT6878_PHY_LITERAL, 0x5 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x00f00000U, 20, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_NUM */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x00f00000U, 20, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_SETTING_1: AFIFO_DUMMY_VALID_GAP_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x3f000000U, 24, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_SETTING_0: CSR_ASYNC_FIFO_GATING_SEL */
++	{ MT6878_SENINF_ANALOG, 0xf0, 0x000000f0U, 4, MT6878_PHY_LITERAL, 0x2 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_EQ_DES_VREF_SEL */
++	{ MT6878_SENINF_ANALOG, 0xc, 0x03f00000U, 20, MT6878_PHY_LITERAL, 0x20 },
++	/* CDPHY_RX_ANA_3: RG_CSI0_EQ_DES_VREF_SEL */
++	{ MT6878_SENINF_ANALOG, 0x100c, 0x03f00000U, 20, MT6878_PHY_LITERAL, 0x20 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_BW */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000003U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_DG0_EN */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_SR0 */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x00000f00U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x18, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x14 },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x1c, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x14 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_IS */
++	{ MT6878_SENINF_ANALOG, 0x14, 0x0000000cU, 2, MT6878_PHY_LITERAL, 0x2 },
++	/* CDPHY_RX_ANA_14: RG_CSI0_CDPHY_EQ_OS_IS */
++	{ MT6878_SENINF_ANALOG, 0x38, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_BW */
++	{ MT6878_SENINF_ANALOG, 0x1014, 0x00000003U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_DG0_EN */
++	{ MT6878_SENINF_ANALOG, 0x1014, 0x00000010U, 4, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_SR0 */
++	{ MT6878_SENINF_ANALOG, 0x1014, 0x00000f00U, 8, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_6: RG_CSI0_CPHY_T0_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x1018, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x14 },
++	/* CDPHY_RX_ANA_7: RG_CSI0_CPHY_T1_CDR_CK_DELAY */
++	{ MT6878_SENINF_ANALOG, 0x101c, 0x1f000000U, 24, MT6878_PHY_LITERAL, 0x14 },
++	/* CDPHY_RX_ANA_5: RG_CSI0_CDPHY_EQ_IS */
++	{ MT6878_SENINF_ANALOG, 0x1014, 0x0000000cU, 2, MT6878_PHY_LITERAL, 0x2 },
++	/* CDPHY_RX_ANA_14: RG_CSI0_CDPHY_EQ_OS_IS */
++	{ MT6878_SENINF_ANALOG, 0x1038, 0x00000100U, 8, MT6878_PHY_LITERAL, 0x1 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_trios[] = {
++	/* CDPHY_RX_ANA_SETTING_1: RG_CSI0_ASYNC_OPTION */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x000000f0U, 4, MT6878_PHY_LITERAL, 0xc },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_EN */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x00f00000U, 20, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_SETTING_1: AFIFO_DUMMY_VALID_GAP_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x3f000000U, 24, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_PREPARE_NUM */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x000f0000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_SETTING_1: AFIFO_DUMMY_VALID_DESKEW_EN */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x40000000U, 30, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_SPLIT_EN */
++	{ MT6878_SENINF_ANALOG, 0xf4, 0x00000008U, 3, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_CSI0_ASYNC_OPTION */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x000000f0U, 4, MT6878_PHY_LITERAL, 0xc },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_EN */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_NUM */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x00f00000U, 20, MT6878_PHY_LITERAL, 0x4 },
++	/* CDPHY_RX_ANA_SETTING_1: AFIFO_DUMMY_VALID_GAP_NUM */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x3f000000U, 24, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ANA_SETTING_1: RG_AFIFO_DUMMY_VALID_PREPARE_NUM */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x000f0000U, 16, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ANA_SETTING_1: AFIFO_DUMMY_VALID_DESKEW_EN */
++	{ MT6878_SENINF_ANALOG, 0x10f4, 0x40000000U, 30, MT6878_PHY_LITERAL, 0x0 },
++	/* CDPHY_RX_ASYM_AFIFO_CTRL_0: L0_AFIFO_FLUSH_EN */
++	{ MT6878_SENINF_ANALOG, 0x100, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ASYM_AFIFO_CTRL_0: L2_AFIFO_FLUSH_EN */
++	{ MT6878_SENINF_ANALOG, 0x100, 0x00010000U, 16, MT6878_PHY_LITERAL, 0x1 },
++	/* CDPHY_RX_ASYM_AFIFO_CTRL_0: L0_AFIFO_FLUSH_EN */
++	{ MT6878_SENINF_ANALOG, 0x1100, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_VALID_PIPE_EN: CPHY_TRIO0_VALID_PIPE_EN */
++	{ MT6878_SENINF_ANALOG, 0x3168, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_VALID_PIPE_EN: CPHY_TRIO1_VALID_PIPE_EN */
++	{ MT6878_SENINF_ANALOG, 0x3168, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_VALID_PIPE_EN: CPHY_TRIO2_VALID_PIPE_EN */
++	{ MT6878_SENINF_ANALOG, 0x3168, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_RX_CTRL: CPHY_RX_TR0_LPRX_EN */
++	{ MT6878_SENINF_ANALOG, 0x3000, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_RX_CTRL: CPHY_RX_TR1_LPRX_EN */
++	{ MT6878_SENINF_ANALOG, 0x3000, 0x00000002U, 1, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_RX_CTRL: CPHY_RX_TR2_LPRX_EN */
++	{ MT6878_SENINF_ANALOG, 0x3000, 0x00000004U, 2, MT6878_PHY_LITERAL, 0x1 },
++	/* CPHY_RX_CTRL: CPHY_RX_TR3_LPRX_EN */
++	{ MT6878_SENINF_ANALOG, 0x3000, 0x00000008U, 3, MT6878_PHY_LITERAL, 0x0 },
++	/* DPHY_RX_SPARE0: full write */
++	{ MT6878_SENINF_ANALOG, 0x20f0, 0xffffffffU, 0, MT6878_PHY_WRITE, 0xf1 },
++	/* CPHY_RX_IRQ_EN: full write */
++	{ MT6878_SENINF_ANALOG, 0x30f0, 0xffffffffU, 0, MT6878_PHY_WRITE, 0xf },
++	/* CPHY_RX_IRQ_CLR: full write */
++	{ MT6878_SENINF_ANALOG, 0x30f4, 0xffffffffU, 0, MT6878_PHY_WRITE, 0xff0000 },
++};
++
++static const struct mt6878_phy_op mt6878_phy_seninf[] = {
++	/* SENINF_CSI2_CTRL: RG_SENINF_CSI2_EN */
++	{ MT6878_SENINF_BASE, 0x210, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++	/* SENINF_CTRL: SENINF_EN */
++	{ MT6878_SENINF_BASE, 0x200, 0x00000001U, 0, MT6878_PHY_LITERAL, 0x1 },
++};
++
++#define MT6878_PHY_TOP_CTRL2 0x4
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-smoke.c b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-smoke.c
+new file mode 100644
+index 0000000..b97dddd
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy-smoke.c
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* CI targets this object explicitly in a temporary output tree. Never linked. */
++#include <linux/build_bug.h>
++#include <linux/compiler_attributes.h>
++#include <linux/kernel.h>
++
++#include "mt6878-seninf-phy.h"
++
++static_assert(ARRAY_SIZE(mt6878_phy_init) == 31);
++static_assert(ARRAY_SIZE(mt6878_phy_efuse) == 12);
++static_assert(ARRAY_SIZE(mt6878_phy_mac) == 28);
++static_assert(ARRAY_SIZE(mt6878_phy_trios) == 26);
++static_assert(sizeof(((struct mt6878_phy_inputs *)0)->lanes) ==
++	      3 * sizeof(unsigned int));
++
++static int __maybe_unused mt6878_seninf_phy_smoke_validate(
++	const struct mt6878_phy_backend *backend,
++	const struct mt6878_seninf_plan *plan,
++	const struct mt6878_phy_inputs *inputs)
++{
++	/* Pure validation only: no register, power, IRQ or sensor callbacks. */
++	return mt6878_phy_validate(backend, plan, inputs);
++}
+diff --git a/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy.h b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy.h
+new file mode 100644
+index 0000000..b383f85
+--- /dev/null
++++ b/drivers/media/platform/mediatek/seninf/mt6878-seninf-phy.h
+@@ -0,0 +1,242 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef MT6878_SENINF_PHY_H
++#define MT6878_SENINF_PHY_H
++
++#include "mt6878-seninf-mux.h"
++
++/* No live MMIO adapter. Register programs are generated from PHY3.1 in
++ * modules e96f60dc081ae3525ef43d4bcf0ee5ee97e53835. Clock choices/layout
++ * are checked against device ee2be53cb75670b548948636a0db1d1ff112bf12.
++ * Only audited IMX882 preview/capture/video, full ports 0/1, identity trio
++ * mapping, non-legacy/no-LRTE/no-ULPS are supported. No DMA is configured.
++ */
++enum mt6878_phy_owner {
++	MT6878_PHY_POWER, /* Sensor stopped; CAM_MAIN/CSI_RX, clock/VCORE held under core lock. */
++	MT6878_PHY_IRQ,   /* Handler installed; MAC A/B and PHY pending bits owned. */
++	MT6878_PHY_ROUTE, /* Allocated SENINF VC/DT destinations; no stream yet. */
++	MT6878_PHY_TSREC, /* Separate TSREC owner has configured or disabled routes. */
++	MT6878_PHY_QUIESCED /* Sensor, CAMMUX/DMA stopped; IRQ masked/synchronized. */
++};
++
++struct mt6878_phy_inputs {
++	unsigned int rg_csi; /* Decoded per-port nvmem word, never a default. */
++	/* Successful read/decoding of the matched rg_csi cell, not word != 0.
++	 * Vendor treats zero as missing, but does not establish hardware-invalid
++	 * calibration codes. Provenance and the numeric payload are independent.
++	 */
++	unsigned int rg_csi_verified, rg_csi_port;
++	unsigned int csi_clock_hz; /* Actual held clock, not requested/default rate. */
++	unsigned int mipi_pixel_rate;
++	unsigned int dphy_trail_ns;
++	unsigned int cphy_settle_ns, not_fixed_trail_settle;
++	unsigned int lanes[3];
++	unsigned int mode; /* 0: 4000x3000 preview/capture, 1: 4096x2304 video. */
++	unsigned int legacy_phy, lrte, ulps;
++};
++
++struct mt6878_phy_backend {
++	struct mt6878_seninf_backend io;
++	/* Each owner must verify its resources independently, including the
++	 * exact per-device rg_csi provenance and per-module CSI parameters.
++	 * IRQ verification precedes any write, since vendor enables IRQ early.
++	 * IRQ must cover both MAC halves and PHY; ROUTE must validate this exact
++	 * VC/DT/mux/pixel plan; TSREC must prove its separate route ownership.
++	 * Unsupported paths return -EOPNOTSUPP here, before the first MMIO.
++	 * Checks must be bounded and must not access receiver MMIO or change
++	 * suppliers/rates/regulators. No successful placeholder is valid live.
++	 */
++	int (*verify)(void *context, enum mt6878_phy_owner owner,
++		      const struct mt6878_seninf_plan *plan,
++		      const struct mt6878_phy_inputs *inputs);
++};
++
++struct mt6878_phy_transaction {
++	struct mt6878_seninf_transaction bus;
++	struct mt6878_phy_inputs inputs;
++	unsigned int attempted, configured, off_attempted;
++};
++
++enum mt6878_phy_value {
++	MT6878_PHY_LITERAL, MT6878_PHY_WRITE, MT6878_PHY_EFUSE,
++	MT6878_PHY_SETTLE, MT6878_PHY_TRAIL
++};
++
++struct mt6878_phy_op {
++	enum mt6878_seninf_region region;
++	unsigned int offset, mask, shift;
++	enum mt6878_phy_value kind;
++	unsigned int value;
++};
++
++#include "mt6878-seninf-phy-data.h"
++
++static inline int mt6878_phy_validate(const struct mt6878_phy_backend *backend,
++	const struct mt6878_seninf_plan *plan, const struct mt6878_phy_inputs *in)
++{
++	int ret;
++
++	if (!backend || !backend->verify || !in)
++		return -EINVAL;
++	ret = mt6878_seninf_validate_backend(&backend->io, plan);
++	if (ret)
++		return ret;
++	if (in->rg_csi_verified != 1 || in->rg_csi_port != plan->port ||
++	    in->mipi_pixel_rate != 700800000 ||
++	    in->lanes[0] != 0 || in->lanes[1] != 1 || in->lanes[2] != 2 ||
++	    in->mode > 1 || in->dphy_trail_ns != (in->mode ? 0x31U : 0x47U) ||
++	    in->cphy_settle_ns || in->not_fixed_trail_settle ||
++	    in->legacy_phy || in->lrte || in->ulps)
++		return -EINVAL;
++	if (in->csi_clock_hz != 312000000 && in->csi_clock_hz != 343000000 &&
++	    in->csi_clock_hz != 416000000 && in->csi_clock_hz != 499000000)
++		return -EINVAL;
++	return 0;
++}
++
++static inline unsigned int mt6878_phy_settle(unsigned int clock)
++{
++	/* Vendor settle_formula: ceil(70ns * held CSI clock) - 6. */
++	return (unsigned int)((70ULL * clock + 999999999ULL) / 1000000000ULL) - 6;
++}
++
++static inline unsigned int mt6878_phy_trail(const struct mt6878_phy_inputs *in)
++{
++	/* Vendor DPHY_TRAIL_SPEC=224, data_rate=700800000*10/3.
++	 * This common register bank is used by CPHY too; trail enable remains 0.
++	 */
++	unsigned int ui = 224000 / ((in->mipi_pixel_rate * 10ULL / 3) / 1000000);
++
++	if (!in->dphy_trail_ns || in->dphy_trail_ns > ui)
++		return 0;
++	return (unsigned int)(((ui - in->dphy_trail_ns) *
++		(unsigned long long)in->csi_clock_hz + 999999999ULL) / 1000000000ULL);
++}
++
++static inline int mt6878_phy_program(const struct mt6878_phy_backend *backend,
++	struct mt6878_phy_transaction *tx, const struct mt6878_phy_op *ops,
++	unsigned int count, unsigned int half)
++{
++	const struct mt6878_seninf_backend *io = &backend->io;
++	const struct mt6878_seninf_plan *plan = &tx->bus.plan;
++	unsigned int i, value, offset;
++	int ret;
++
++	for (i = 0; i < count; i++) {
++		offset = ops[i].offset + half;
++		offset += ops[i].region == MT6878_SENINF_BASE ?
++			plan->intf * 0x1000 : plan->port * 0x8000;
++		value = ops[i].value;
++		if (ops[i].kind == MT6878_PHY_EFUSE)
++			value = (tx->inputs.rg_csi >> value) & 0x1f;
++		else if (ops[i].kind == MT6878_PHY_SETTLE)
++			value = mt6878_phy_settle(tx->inputs.csi_clock_hz);
++		else if (ops[i].kind == MT6878_PHY_TRAIL)
++			value = mt6878_phy_trail(&tx->inputs);
++		if (ops[i].kind == MT6878_PHY_WRITE) {
++			unsigned long size = ops[i].region == MT6878_SENINF_BASE ?
++				io->base_size : io->analog_size;
++
++			if ((offset & 3) || size < 4 || offset > size - 4)
++				return mt6878_seninf_error(&tx->bus, -EINVAL);
++			tx->bus.step++;
++			ret = io->write(io->context, ops[i].region, offset, value);
++		} else {
++			if (value > (ops[i].mask >> ops[i].shift))
++				return mt6878_seninf_error(&tx->bus, -ERANGE);
++			ret = mt6878_seninf_update(io, &tx->bus, ops[i].region,
++				offset, ops[i].mask, value << ops[i].shift);
++		}
++		if (ret)
++			return mt6878_seninf_error(&tx->bus, ret);
++	}
++	return 0;
++}
++
++#define MT6878_PHY_PROGRAM(name, half) do { \
++	ret = mt6878_phy_program(backend, tx, mt6878_phy_##name, \
++		sizeof(mt6878_phy_##name) / sizeof(mt6878_phy_##name[0]), half); \
++	if (ret) \
++		return ret; \
++} while (0)
++
++static inline int mt6878_phy_setup(const struct mt6878_phy_backend *backend,
++	struct mt6878_phy_transaction *tx, const struct mt6878_seninf_plan *plan,
++	const struct mt6878_phy_inputs *inputs)
++{
++	unsigned int owner, bit;
++	int ret;
++
++	if (!tx)
++		return -EINVAL;
++	if (tx->bus.first_error)
++		return tx->bus.first_error;
++	if (tx->attempted || tx->off_attempted || tx->bus.plan_bound)
++		return -EALREADY;
++	ret = mt6878_phy_validate(backend, plan, inputs);
++	if (ret)
++		return mt6878_seninf_error(&tx->bus, ret);
++	tx->attempted = 1;
++	mt6878_seninf_bind_plan(&tx->bus, plan);
++	tx->inputs = *inputs;
++	for (owner = MT6878_PHY_POWER; owner <= MT6878_PHY_TSREC; owner++) {
++		ret = backend->verify(backend->io.context, owner, plan, inputs);
++		if (ret)
++			return mt6878_seninf_error(&tx->bus, ret);
++	}
++	/* Preserve mtk_cam_seninf_set_csi_mipi's order, not an inferred order. */
++	MT6878_PHY_PROGRAM(init, 0);
++	MT6878_PHY_PROGRAM(init, 0x1000);
++	MT6878_PHY_PROGRAM(efuse, 0);
++	MT6878_PHY_PROGRAM(timing, 0);
++	MT6878_PHY_PROGRAM(post, 0);
++	MT6878_PHY_PROGRAM(mac_top, 0);
++	MT6878_PHY_PROGRAM(mac_fixed, 0);
++	MT6878_PHY_PROGRAM(mac, 0);
++	MT6878_PHY_PROGRAM(lrte_off, 0);
++	bit = 1U << plan->port;
++	ret = mt6878_seninf_update(&backend->io, &tx->bus, MT6878_SENINF_BASE,
++		MT6878_PHY_TOP_CTRL2, bit, bit);
++	if (ret)
++		return ret;
++	MT6878_PHY_PROGRAM(seninf, 0);
++	MT6878_PHY_PROGRAM(analog_setup, 0);
++	tx->bus.analog_attempted = 1;
++	ret = mt6878_seninf_analog_half(&backend->io, &tx->bus, plan->port * 0x8000, 1);
++	if (!ret)
++		ret = mt6878_seninf_analog_half(&backend->io, &tx->bus,
++			plan->port * 0x8000 + 0x1000, 1);
++	if (ret)
++		return ret;
++	MT6878_PHY_PROGRAM(trios, 0);
++	tx->configured = 1;
++	return 0; /* Configured receiver only: not a capture completion. */
++}
++
++#undef MT6878_PHY_PROGRAM
++
++static inline int mt6878_phy_off(const struct mt6878_phy_backend *backend,
++	struct mt6878_phy_transaction *tx)
++{
++	int ret;
++
++	if (!backend || !tx || !tx->attempted || !tx->bus.plan_bound)
++		return -EINVAL;
++	if (tx->off_attempted)
++		return tx->bus.first_error ? tx->bus.first_error : -EALREADY;
++	ret = mt6878_phy_validate(backend, &tx->bus.plan, &tx->inputs);
++	if (ret)
++		return ret;
++	tx->off_attempted = 1;
++	ret = backend->verify(backend->io.context, MT6878_PHY_QUIESCED,
++		&tx->bus.plan, &tx->inputs);
++	if (ret) {
++		mt6878_seninf_error(&tx->bus, ret);
++		return tx->bus.first_error;
++	}
++	ret = mt6878_seninf_receiver_off(&backend->io, &tx->bus.plan, &tx->bus);
++	if (!ret)
++		tx->configured = 0;
++	return tx->bus.first_error ? tx->bus.first_error : ret;
++}
++
++#endif
