@@ -1,4 +1,6 @@
---- a/arch/arm64/boot/dts/mediatek/mt6369.dtsi
+diff --git a/arch/arm64/boot/dts/mediatek/mt6369.dtsi b/arch/arm64/boot/dts/mediatek/mt6369.dtsi
+new file mode 100644
+--- /dev/null
 +++ b/arch/arm64/boot/dts/mediatek/mt6369.dtsi
 @@ -0,0 +1,222 @@
 +// SPDX-License-Identifier: GPL-2.0 OR MIT
@@ -223,48 +225,46 @@
 +			};
 +		};
 +};
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -19,14 +19,6 @@
- 		serial0 = &uart0;
- 	};
+@@ -17,14 +17,6 @@
  
+ 	aliases {
+ 		serial0 = &uart0;
+-	};
+-
 -	touch_vdd_3v0: regulator-touch-vdd-3v0 {
 -		compatible = "regulator-fixed";
 -		regulator-name = "touch-vdd-3v0";
 -		regulator-min-microvolt = <3000000>;
 -		regulator-max-microvolt = <3000000>;
 -		regulator-always-on;
--	};
--
+ 	};
+ 
  	// NOTE: Will be replaced by our to-be-bootloader. Keep in for now.
- 	chosen {
- 		bootargs = "clk_ignore_unused";
-@@ -95,10 +87,15 @@
+@@ -95,8 +87,13 @@
  		focaltech,irq-gpio = <&pio 7 IRQ_TYPE_EDGE_FALLING>;
  		focaltech,max-touch-number = <10>;
  		focaltech,display-coords = <0 0 1080 2400>;
 -		vdd-supply = <&touch_vdd_3v0>;
 +		vdd-supply = <&mt6369_vtp>;
  	};
- };
- 
++};
++
 +&mt6369_vtp {
 +	regulator-min-microvolt = <3000000>;
 +	regulator-max-microvolt = <3000000>;
-+};
-+
+ };
+ 
  &pio {
- 	key_gpio_default: key-default {
- 		pins-cmd1-dat {
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 --- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 +++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-@@ -571,6 +571,17 @@
- 				<&pericfg_ao CLK_PERAOP_DMA_B>;
- 			clock-names = "main", "dma";
+@@ -573,6 +573,17 @@
  			clock-div = <1>;
-+		};
-+
+ 		};
+ 
 +		spmi: spmi@1cc04000 {
 +			compatible = "mediatek,mt6878-spmi";
 +			reg = <0x1cc04000 0x900>,
@@ -274,12 +274,15 @@
 +			#address-cells = <2>;
 +			#size-cells = <0>;
 +#include "mt6369.dtsi"
- 		};
- 
++		};
++
  		imp_iic_wrap_es: syscon@11c25000 {
+ 			compatible = "mediatek,mt6878-imp_iic_wrap-es", "syscon";
+ 			reg = <0x11c25000 0x1000>;
+diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
 --- a/drivers/mfd/Kconfig
 +++ b/drivers/mfd/Kconfig
-@@ -633,6 +633,16 @@
+@@ -661,6 +661,16 @@
  	  individual components like voltage regulators under corresponding
  	  menus in order to enable them.
  	  We communicate with the Hi6421v600 via a SPMI bus.
@@ -296,9 +299,10 @@
  
  config MFD_HI655X_PMIC
  	tristate "HiSilicon Hi655X series PMU/Codec IC"
+diff --git a/drivers/mfd/Makefile b/drivers/mfd/Makefile
 --- a/drivers/mfd/Makefile
 +++ b/drivers/mfd/Makefile
-@@ -185,6 +185,7 @@
+@@ -186,6 +186,7 @@
  obj-$(CONFIG_MFD_MP2629)	+= mp2629.o
  
  obj-$(CONFIG_MFD_MT6360)	+= mt6360-core.o
@@ -306,7 +310,9 @@
  obj-$(CONFIG_MFD_MT6370)	+= mt6370.o
  mt6397-objs			:= mt6397-core.o mt6397-irq.o mt6358-irq.o
  obj-$(CONFIG_MFD_MT6397)	+= mt6397.o
---- a/drivers/mfd/mt6369-spmi.c
+diff --git a/drivers/mfd/mt6369-spmi.c b/drivers/mfd/mt6369-spmi.c
+new file mode 100644
+--- /dev/null
 +++ b/drivers/mfd/mt6369-spmi.c
 @@ -0,0 +1,59 @@
 +// SPDX-License-Identifier: GPL-2.0
@@ -368,12 +374,13 @@
 +
 +MODULE_DESCRIPTION("MediaTek MT6369 SPMI PMIC core");
 +MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
 --- a/drivers/regulator/Kconfig
 +++ b/drivers/regulator/Kconfig
-@@ -943,6 +943,12 @@
- 	  This is support MT6360 PMIC/LDO part include
- 	  2-channel buck with Thermal Shutdown and Overload Protection
- 	  6-channel High PSRR and Low Dropout LDO.
+@@ -983,6 +983,12 @@
+ 	  MT6363 SPMI PMIC.
+ 	  This driver supports the control of different power rails of device
+ 	  through regulator interface.
 +
 +config REGULATOR_MT6369
 +	tristate "MediaTek MT6369 PMIC regulators"
@@ -383,17 +390,20 @@
  
  config REGULATOR_MT6370
  	tristate "MT6370 SubPMIC Regulator"
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
 --- a/drivers/regulator/Makefile
 +++ b/drivers/regulator/Makefile
-@@ -112,6 +112,7 @@
- obj-$(CONFIG_REGULATOR_MT6358)	+= mt6358-regulator.o
+@@ -116,6 +116,7 @@
  obj-$(CONFIG_REGULATOR_MT6359)	+= mt6359-regulator.o
  obj-$(CONFIG_REGULATOR_MT6360) += mt6360-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6363) += mt6363-regulator.o
 +obj-$(CONFIG_REGULATOR_MT6369) += mt6369-regulator.o
  obj-$(CONFIG_REGULATOR_MT6370) += mt6370-regulator.o
  obj-$(CONFIG_REGULATOR_MT6380)	+= mt6380-regulator.o
  obj-$(CONFIG_REGULATOR_MT6397)	+= mt6397-regulator.o
---- a/drivers/regulator/mt6369-regulator.c
+diff --git a/drivers/regulator/mt6369-regulator.c b/drivers/regulator/mt6369-regulator.c
+new file mode 100644
+--- /dev/null
 +++ b/drivers/regulator/mt6369-regulator.c
 @@ -0,0 +1,663 @@
 +// SPDX-License-Identifier: GPL-2.0
@@ -1059,41 +1069,109 @@
 +MODULE_AUTHOR("Jeter Chen <jeter.chen@mediatek.com>");
 +MODULE_DESCRIPTION("Regulator Driver for MediaTek MT6369 PMIC");
 +MODULE_LICENSE("GPL v2");
+diff --git a/drivers/spmi/spmi-mtk-pmif.c b/drivers/spmi/spmi-mtk-pmif.c
 --- a/drivers/spmi/spmi-mtk-pmif.c
 +++ b/drivers/spmi/spmi-mtk-pmif.c
-@@ -441,6 +441,12 @@
+@@ -52,6 +52,7 @@
+ 	u32	soc_chan;
+ 	u8	spmi_ver;
+ 	u32	num_spmi_buses;
++	bool bootloader_clocks;
  };
  
- static const struct pmif_data mt8195_pmif_arb = {
+ struct pmif_bus {
+@@ -636,6 +637,13 @@
+ 	.soc_chan = 2,
+ };
+ 
++static const struct pmif_data mt6878_pmif_arb = {
 +	.regs = mt8195_regs,
 +	.spmimst_regs = mt8195_spmi_regs,
 +	.soc_chan = 2,
++	.bootloader_clocks = true,
 +};
 +
-+static const struct pmif_data mt6878_pmif_arb = {
+ static const struct pmif_data mt8196_pmif_arb = {
  	.regs = mt8195_regs,
  	.spmimst_regs = mt8195_spmi_regs,
- 	.soc_chan = 2,
-@@ -476,7 +482,7 @@
- 	for (i = 0; i < arb->nclks; i++)
- 		arb->clks[i].id = pmif_clock_names[i];
+@@ -699,12 +707,12 @@
+ 		return dev_err_probe(&pdev->dev, bus_id,
+ 				     "Cannot find SPMI Bus alias ID\n");
  
--	err = clk_bulk_get(&pdev->dev, arb->nclks, arb->clks);
-+	err = clk_bulk_get_optional(&pdev->dev, arb->nclks, arb->clks);
- 	if (err) {
- 		dev_err(&pdev->dev, "Failed to get clocks: %d\n", err);
- 		return err;
-@@ -531,6 +537,9 @@
+-	ctrl = devm_spmi_controller_alloc(&pdev->dev, sizeof(*pbus));
++	ctrl = devm_spmi_controller_alloc(&pdev->dev, 0);
+ 	if (IS_ERR(ctrl))
+ 		return PTR_ERR(ctrl);
+ 
+-	pbus = spmi_controller_get_drvdata(ctrl);
+ 	pbus->ctrl = ctrl;
++	spmi_controller_set_drvdata(ctrl, pbus);
+ 
+ 	idx = of_property_match_string(node, "reg-names", "pmif");
+ 	if (idx < 0)
+@@ -722,13 +730,17 @@
+ 	if (IS_ERR(pbus->spmimst_base))
+ 		return PTR_ERR(pbus->spmimst_base);
+ 
+-	pbus->nclks = ARRAY_SIZE(pmif_clock_names);
++	if (!pdata->bootloader_clocks || of_property_present(node, "clocks"))
++		pbus->nclks = ARRAY_SIZE(pmif_clock_names);
+ 	for (i = 0; i < pbus->nclks; i++) {
+ 		pbus->clks[i].id = pmif_clock_names[i];
+ 		pbus->clks[i].clk = of_clk_get_by_name(node, pbus->clks[i].id);
+-		if (IS_ERR(pbus->clks[i].clk))
+-			return dev_err_probe(&pdev->dev, PTR_ERR(pbus->clks[i].clk),
+-					     "Failed to get clocks\n");
++		if (IS_ERR(pbus->clks[i].clk)) {
++			err = dev_err_probe(&pdev->dev, PTR_ERR(pbus->clks[i].clk),
++					    "Failed to get clocks\n");
++			pbus->nclks = i;
++			goto err_put_clks;
++		}
+ 	}
+ 
+ 	err = clk_bulk_prepare_enable(pbus->nclks, pbus->clks);
+@@ -788,6 +800,13 @@
+ 	}
+ 
+ 	platform_set_drvdata(pdev, arb);
++	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
++	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
++	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
++	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
++	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
++	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
++
+ 
+ 	if (!arb->data->num_spmi_buses) {
+ 		ret = mtk_spmi_bus_probe(pdev, node, arb->data, &arb->bus[cur_bus]);
+@@ -806,13 +825,6 @@
+ 		}
+ 	}
+ 
+-	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
+-	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
+-	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
+-	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
+-	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
+-	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
+-
+ 	return 0;
+ }
+ 
+@@ -838,6 +850,9 @@
+ 	{
  		.compatible = "mediatek,mt6873-spmi",
  		.data = &mt6873_pmif_arb,
- 	}, {
++	}, {
 +		.compatible = "mediatek,mt6878-spmi",
 +		.data = &mt6878_pmif_arb,
-+	}, {
+ 	}, {
  		.compatible = "mediatek,mt8195-spmi",
  		.data = &mt8195_pmif_arb,
- 	}, {
---- a/include/linux/regulator/mt6369-regulator.h
+diff --git a/include/linux/regulator/mt6369-regulator.h b/include/linux/regulator/mt6369-regulator.h
+new file mode 100644
+--- /dev/null
 +++ b/include/linux/regulator/mt6369-regulator.h
 @@ -0,0 +1,205 @@
 +/* SPDX-License-Identifier: GPL-2.0 */

@@ -37,6 +37,14 @@ OBJECTS = (
     "drivers/soc/mediatek/mt6878-ccci-start.o",
     "drivers/pmdomain/mediatek/mt6878-gpueb-power.o",
     "drivers/misc/gpueb-flat-analysis.o",
+    "drivers/gpu/drm/mediatek/mtk_crtc.o",
+    "drivers/gpu/drm/mediatek/mtk_dsi.o",
+    "drivers/gpu/drm/sysfb/drm_sysfb_modeset.o",
+    "drivers/pmdomain/mediatek/mtk-pm-domains.o",
+    "drivers/regulator/mt6363-tetris-regulator.o",
+    "drivers/spmi/spmi-mtk-pmif.o",
+    "drivers/thermal/mediatek/lvts_thermal.o",
+    "sound/soc/codecs/aw88261.o",
 )
 DTBS = tuple("mediatek/" + name + ".dtb" for name in (
     "mt6878-nothing-tetris-native", "mt6878-nothing-tetris-vgpu-observe",

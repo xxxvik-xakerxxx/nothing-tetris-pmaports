@@ -11,37 +11,35 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
 ---
 
 diff --git a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
-index c4c6d02..cb203fd 100644
 --- a/drivers/gpu/drm/mediatek/mtk_crtc.c
 +++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
-@@ -21,6 +21,7 @@
+@@ -22,6 +22,7 @@
  
  #include "mtk_crtc.h"
  #include "mtk_ddp_comp.h"
 +#include "mtk_disp_drv.h"
  #include "mtk_drm_drv.h"
- #include "mtk_gem.h"
  #include "mtk_plane.h"
-@@ -342,6 +343,7 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
- 	struct drm_connector *connector;
+ 
+@@ -345,6 +346,7 @@
  	struct drm_encoder *encoder;
  	struct drm_connector_list_iter conn_iter;
+ 	struct drm_device *dev = mtk_crtc->base.dev;
 +	const struct drm_dsc_config *dsc = NULL;
  	unsigned int width, height, vrefresh, bpc = MTK_MAX_BPC;
  	int ret;
  	int i;
-@@ -400,12 +402,20 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
- 		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
+@@ -404,11 +406,19 @@
  	mtk_mutex_enable(mtk_crtc->mutex);
  
-+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+ 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
 +		if (mtk_crtc->ddp_comp[i]->id == DDP_COMPONENT_DSI0) {
 +			dsc = mtk_dsi_get_dsc_config(mtk_crtc->ddp_comp[i]->dev);
 +			break;
 +		}
 +	}
 +
- 	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
++	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
  		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
  
  		if (i == 1)
@@ -52,7 +50,6 @@ index c4c6d02..cb203fd 100644
  		mtk_ddp_comp_start(comp);
  	}
 diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
-index ac6620e..b55d195 100644
 --- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
 +++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.c
 @@ -12,6 +12,7 @@
@@ -91,7 +88,7 @@ index ac6620e..b55d195 100644
  
  #define DISP_REG_OD_EN				0x0000
  #define DISP_REG_OD_CFG				0x0020
-@@ -64,6 +86,7 @@ struct mtk_ddp_comp_dev {
+@@ -64,6 +86,7 @@
  	struct clk *clk;
  	void __iomem *regs;
  	struct cmdq_client_reg cmdq_reg;
@@ -99,7 +96,7 @@ index ac6620e..b55d195 100644
  };
  
  void mtk_ddp_write(struct cmdq_pkt *cmdq_pkt, unsigned int value,
-@@ -193,6 +216,9 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
+@@ -193,6 +216,9 @@
  {
  	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
  
@@ -109,7 +106,7 @@ index ac6620e..b55d195 100644
  	/* dsc bypass mode */
  	mtk_ddp_write_mask(cmdq_pkt, DSC_BYPASS, &priv->cmdq_reg, priv->regs,
  			   DISP_REG_DSC_CON, DSC_BYPASS);
-@@ -202,10 +228,148 @@ static void mtk_dsc_config(struct device *dev, unsigned int w,
+@@ -202,9 +228,147 @@
  			   DISP_REG_DSC_CON, DSC_DUAL_INOUT);
  }
  
@@ -248,17 +245,16 @@ index ac6620e..b55d195 100644
  static void mtk_dsc_start(struct device *dev)
  {
  	struct mtk_ddp_comp_dev *priv = dev_get_drvdata(dev);
- 
++
 +	if (priv->dsc_configured)
 +		mtk_ddp_write_mask(NULL, DSC_FORCE_COMMIT | DSC_BYPASS_SHADOW,
 +				   &priv->cmdq_reg, priv->regs,
 +				   DISP_REG_DSC_SHADOW_MT6878,
 +				   DSC_FORCE_COMMIT | DSC_BYPASS_SHADOW);
-+
+ 
  	/* write with mask to reserve the value set in mtk_dsc_config */
  	mtk_ddp_write_mask(NULL, DSC_EN, &priv->cmdq_reg, priv->regs, DISP_REG_DSC_CON, DSC_EN);
- }
-@@ -312,6 +476,7 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
+@@ -312,6 +476,7 @@
  	.clk_enable = mtk_ddp_clk_enable,
  	.clk_disable = mtk_ddp_clk_disable,
  	.config = mtk_dsc_config,
@@ -267,10 +263,9 @@ index ac6620e..b55d195 100644
  	.stop = mtk_dsc_stop,
  };
 diff --git a/drivers/gpu/drm/mediatek/mtk_ddp_comp.h b/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
-index 7289b3d..79649a0 100644
 --- a/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
 +++ b/drivers/gpu/drm/mediatek/mtk_ddp_comp.h
-@@ -20,6 +20,7 @@ struct drm_crtc;
+@@ -20,6 +20,7 @@
  struct drm_device;
  struct mtk_plane_state;
  struct drm_crtc_state;
@@ -278,7 +273,7 @@ index 7289b3d..79649a0 100644
  
  enum mtk_ddp_comp_type {
  	MTK_DISP_AAL,
-@@ -56,6 +57,9 @@ struct mtk_ddp_comp_funcs {
+@@ -56,6 +57,9 @@
  	void (*config)(struct device *dev, unsigned int w,
  		       unsigned int h, unsigned int vrefresh,
  		       unsigned int bpc, struct cmdq_pkt *cmdq_pkt);
@@ -288,7 +283,7 @@ index 7289b3d..79649a0 100644
  	void (*start)(struct device *dev);
  	void (*stop)(struct device *dev);
  	void (*register_vblank_cb)(struct device *dev,
-@@ -149,6 +153,14 @@ static inline void mtk_ddp_comp_config(struct mtk_ddp_comp *comp,
+@@ -149,6 +153,14 @@
  		comp->funcs->config(comp->dev, w, h, vrefresh, bpc, cmdq_pkt);
  }
  
@@ -304,19 +299,18 @@ index 7289b3d..79649a0 100644
  {
  	if (comp->funcs && comp->funcs->start)
 diff --git a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
-index 679d413..4739e2b 100644
 --- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
 +++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
-@@ -12,6 +12,8 @@
+@@ -11,6 +11,8 @@
+ #include <linux/soc/mediatek/mtk-mutex.h>
  #include "mtk_mdp_rdma.h"
  #include "mtk_plane.h"
- 
-+struct drm_dsc_config;
 +
++struct drm_dsc_config;
+ 
  int mtk_aal_clk_enable(struct device *dev);
  void mtk_aal_clk_disable(struct device *dev);
- void mtk_aal_config(struct device *dev, unsigned int w,
-@@ -50,6 +52,7 @@ unsigned int mtk_dpi_encoder_index(struct device *dev);
+@@ -50,6 +52,7 @@
  void mtk_dsi_ddp_start(struct device *dev);
  void mtk_dsi_ddp_stop(struct device *dev);
  unsigned int mtk_dsi_encoder_index(struct device *dev);
@@ -325,15 +319,14 @@ index 679d413..4739e2b 100644
  int mtk_gamma_clk_enable(struct device *dev);
  void mtk_gamma_clk_disable(struct device *dev);
 diff --git a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
-index 31ff292..9549aba 100644
 --- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
 +++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
-@@ -738,6 +738,8 @@ static const struct of_device_id mtk_ddp_comp_dt_ids[] = {
+@@ -727,6 +727,8 @@
+ 	{ .compatible = "mediatek,mt8183-disp-dither",
  	  .data = (void *)MTK_DISP_DITHER },
  	{ .compatible = "mediatek,mt8195-disp-dsc",
- 	  .data = (void *)MTK_DISP_DSC },
-+	{ .compatible = "mediatek,mt6878-disp-dsc",
 +	  .data = (void *)MTK_DISP_DSC },
++	{ .compatible = "mediatek,mt6878-disp-dsc",
+ 	  .data = (void *)MTK_DISP_DSC },
  	{ .compatible = "mediatek,mt8167-disp-gamma",
  	  .data = (void *)MTK_DISP_GAMMA, },
- 	{ .compatible = "mediatek,mt8173-disp-gamma",

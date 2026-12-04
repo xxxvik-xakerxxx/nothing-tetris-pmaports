@@ -1,6 +1,5 @@
 diff --git a/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml b/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml
 new file mode 100644
-index 0000000..bbda033
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/power/supply/nothing,tetris-mt6375-gauge-monitor.yaml
 @@ -0,0 +1,46 @@
@@ -51,10 +50,9 @@ index 0000000..bbda033
 +
 +...
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-index e7dbc47..0d6e38e 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -65,11 +65,25 @@ voldown-key {
+@@ -66,10 +66,24 @@
  		};
  	};
  
@@ -62,7 +60,6 @@ index e7dbc47..0d6e38e 100644
 -		compatible = "mediatek,mt6375-battery-monitor";
 -		io-channels = <&mt6375_adc 4>, <&mt6375_adc 1>;
 -		io-channel-names = "battery-voltage", "usb-voltage";
--	};
 +	battery: battery {
 +		compatible = "simple-battery";
 +		device-chemistry = "lithium-ion-polymer";
@@ -81,14 +78,14 @@ index e7dbc47..0d6e38e 100644
 +			<3808444 30>, <3783900 25>, <3758476 20>,
 +			<3731888 15>, <3700204 10>, <3688580 5>,
 +			<3402600 0>;
-+	};
+ 	};
  };
  
- &i2c2 {
-@@ -227,6 +241,18 @@ mt6375_auxadc: auxadc {
+@@ -228,7 +242,19 @@
  			#io-channel-cells = <1>;
  		};
  
+-		charger {
 +		battery-gauge {
 +			compatible = "nothing,tetris-mt6375-gauge-monitor";
 +			monitored-battery = <&battery>;
@@ -101,17 +98,16 @@ index e7dbc47..0d6e38e 100644
 +					   "reference-voltage";
 +		};
 +
--		charger {
 +		mt6375_charger: charger {
  			compatible = "mediatek,mt6375-charger";
  		};
+ 
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
-index 659b19f..f069a41 100644
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1110,12 +1110,15 @@ config FUEL_GAUGE_MM8013
- 	  the state of charge, temperature, cycle count, actual and design
- 	  capacity, etc.
+@@ -1199,12 +1199,15 @@
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
  
 -config BATTERY_MT6375_MONITOR
 -	tristate "MediaTek MT6375 read-only battery monitor"
@@ -133,20 +129,18 @@ index 659b19f..f069a41 100644
  
  endif # POWER_SUPPLY
 diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
-index 64918bc..e6ac8fa 100644
 --- a/drivers/power/supply/Makefile
 +++ b/drivers/power/supply/Makefile
-@@ -126,4 +126,4 @@ obj-$(CONFIG_CHARGER_SURFACE)	+= surface_charger.o
- obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
- obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+@@ -134,4 +134,4 @@
  obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
 -obj-$(CONFIG_BATTERY_MT6375_MONITOR)	+= mt6375-monitor.o
 +obj-$(CONFIG_BATTERY_MT6375_GAUGE_MONITOR)	+= mt6375-gauge-monitor.o
 diff --git a/drivers/power/supply/mt6375-charger.c b/drivers/power/supply/mt6375-charger.c
-index f8dd124..531a55a 100644
 --- a/drivers/power/supply/mt6375-charger.c
 +++ b/drivers/power/supply/mt6375-charger.c
-@@ -413,6 +413,7 @@ static int mt6375_charger_probe(struct platform_device *pdev)
+@@ -414,6 +414,7 @@
  	}
  
  	config.drv_data = charger;
@@ -156,7 +150,6 @@ index f8dd124..531a55a 100644
  						  &config);
 diff --git a/drivers/power/supply/mt6375-gauge-monitor.c b/drivers/power/supply/mt6375-gauge-monitor.c
 new file mode 100644
-index 0000000..2c773d0
 --- /dev/null
 +++ b/drivers/power/supply/mt6375-gauge-monitor.c
 @@ -0,0 +1,386 @@
@@ -548,7 +541,6 @@ index 0000000..2c773d0
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/power/supply/mt6375-monitor.c b/drivers/power/supply/mt6375-monitor.c
 deleted file mode 100644
-index 2d798a9..0000000
 --- a/drivers/power/supply/mt6375-monitor.c
 +++ /dev/null
 @@ -1,239 +0,0 @@

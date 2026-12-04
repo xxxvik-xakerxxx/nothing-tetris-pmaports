@@ -12,25 +12,95 @@ after MTU3 power, CSR, speed and interrupt initialization have completed.
 This avoids touching session-valid state during early controller startup.
 
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
+---
 
+diff --git a/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml b/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
 --- a/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
 +++ b/Documentation/devicetree/bindings/usb/mediatek,mtu3.yaml
-@@ -213,6 +213,12 @@ properties:
+@@ -212,6 +212,12 @@
+     description: The mask to disable u2ports, bit0 for u2port0,
        bit1 for u2port1, ... etc; but can't disable u2port0 if dual role mode
        is enabled, so will be skipped in this case.
- 
++
 +  mediatek,force-vbus:
 +    $ref: /schemas/types.yaml#/definitions/flag
 +    description:
 +      Force the internal VBUS valid signal while the device-mode gadget is
 +      connected on controllers without a VBUS detection pin.
-+
+ 
  # Required child node when support dual-role
  patternProperties:
-   "^usb@[0-9a-f]+$":
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
+@@ -183,6 +183,14 @@
+ 			ports {
+ 				#address-cells = <1>;
+ 				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++
++					typec_hs: endpoint {
++						remote-endpoint = <&ssusb_role_sw>;
++					};
++				};
+ 
+ 				port@2 {
+ 					reg = <2>;
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
+@@ -523,6 +523,17 @@
+ 			ranges;
+ 			mediatek,syscon-wakeup = <&pericfg_ao 0x214 105>;
+ 			wakeup-source;
++			dr_mode = "otg";
++			maximum-speed = "high-speed";
++			usb-role-switch;
++			role-switch-default-mode = "peripheral";
++			mediatek,force-vbus;
++
++			port {
++				ssusb_role_sw: endpoint {
++					remote-endpoint = <&typec_hs>;
++				};
++			};
+ 
+ 			usb_host: xhci0@11200000 {
+ 				compatible = "mediatek,mtk-xhci";
+@@ -531,12 +542,6 @@
+ 				interrupts = <GIC_SPI 385 IRQ_TYPE_LEVEL_HIGH 0>;
+ 				clocks = <&clk26m>;
+ 				clock-names = "sys_ck";
+-
+-				port {
+-					usb_role: endpoint {
+-						remote-endpoint = <&mtu3_drd_switch>;
+-					};
+-				};
+ 			};
+ 		};
+ 
+@@ -856,14 +861,7 @@
+ 				clocks = <&clk26m>;
+ 				clock-names = "ref";
+ 				#phy-cells = <1>;
+-				mediatek,software-role-switch;
+ 				status = "disabled";
+-
+-				port {
+-					mtu3_drd_switch: endpoint {
+-						remote-endpoint = <&usb_role>;
+-					};
+-				};
+ 			};
+ 		};
+ 
+diff --git a/drivers/usb/mtu3/mtu3.h b/drivers/usb/mtu3/mtu3.h
 --- a/drivers/usb/mtu3/mtu3.h
 +++ b/drivers/usb/mtu3/mtu3.h
-@@ -227,6 +227,7 @@ struct otg_switch_mtk {
+@@ -234,6 +234,7 @@
   * @vusb33: usb3.3V shared by device/host IP
   * @dr_mode: works in which mode:
   *		host only, device only or dual-role mode
@@ -38,7 +108,7 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
   * @u2_ports: number of usb2.0 host ports
   * @u3_ports: number of usb3.0 host ports
   * @u2p_dis_msk: mask of disabling usb2 ports, e.g. bit0==1 to
-@@ -255,6 +256,7 @@ struct ssusb_mtk {
+@@ -262,6 +263,7 @@
  	struct otg_switch_mtk otg_switch;
  	enum usb_dr_mode dr_mode;
  	bool is_host;
@@ -46,10 +116,10 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
  	int u2_ports;
  	int u3_ports;
  	int u2p_dis_msk;
+diff --git a/drivers/usb/mtu3/mtu3_core.c b/drivers/usb/mtu3/mtu3_core.c
 --- a/drivers/usb/mtu3/mtu3_core.c
 +++ b/drivers/usb/mtu3/mtu3_core.c
-@@ -339,13 +339,42 @@ void mtu3_ep_stall_set(struct mtu3_ep *mep, bool set)
- 	dev_dbg(mtu->dev, "%s: %s\n", mep->name,
+@@ -339,12 +339,41 @@
  		set ? "SEND STALL" : "CLEAR STALL, with EP RESET");
  }
  
@@ -91,9 +161,10 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
  
  	dev_info(mtu->dev, "gadget (%s) pullup D%s\n",
  		usb_speed_string(mtu->speed), is_on ? "+" : "-");
+diff --git a/drivers/usb/mtu3/mtu3_plat.c b/drivers/usb/mtu3/mtu3_plat.c
 --- a/drivers/usb/mtu3/mtu3_plat.c
 +++ b/drivers/usb/mtu3/mtu3_plat.c
-@@ -270,6 +270,8 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
+@@ -270,6 +270,8 @@
  	ssusb->dr_mode = usb_get_dr_mode(dev);
  	if (ssusb->dr_mode == USB_DR_MODE_UNKNOWN)
  		ssusb->dr_mode = USB_DR_MODE_OTG;
@@ -102,69 +173,3 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
  
  	of_property_read_u32(node, "mediatek,u3p-dis-msk", &ssusb->u3p_dis_msk);
  
---- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-+++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-@@ -525,7 +525,18 @@
- 			ranges;
- 			mediatek,syscon-wakeup = <&pericfg_ao 0x214 105>;
- 			wakeup-source;
-+			dr_mode = "otg";
-+			maximum-speed = "high-speed";
-+			usb-role-switch;
-+			role-switch-default-mode = "peripheral";
-+			mediatek,force-vbus;
- 
-+			port {
-+				ssusb_role_sw: endpoint {
-+					remote-endpoint = <&typec_hs>;
-+				};
-+			};
-+
- 			usb_host: xhci0@11200000 {
- 				compatible = "mediatek,mtk-xhci";
- 				reg = <0x11200000 0x1000>;
-@@ -533,12 +543,6 @@
- 				interrupts = <GIC_SPI 385 IRQ_TYPE_LEVEL_HIGH 0>;
- 				clocks = <&clk26m>;
- 				clock-names = "sys_ck";
--
--				port {
--					usb_role: endpoint {
--						remote-endpoint = <&mtu3_drd_switch>;
--					};
--				};
- 			};
- 		};
- 
-@@ -858,14 +862,7 @@
- 				clocks = <&clk26m>;
- 				clock-names = "ref";
- 				#phy-cells = <1>;
--				mediatek,software-role-switch;
- 				status = "disabled";
--
--				port {
--					mtu3_drd_switch: endpoint {
--						remote-endpoint = <&usb_role>;
--					};
--				};
- 			};
- 		};
- 
---- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-+++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -175,6 +175,14 @@
- 			ports {
- 				#address-cells = <1>;
- 				#size-cells = <0>;
-+
-+				port@0 {
-+					reg = <0>;
-+
-+					typec_hs: endpoint {
-+						remote-endpoint = <&ssusb_role_sw>;
-+					};
-+				};
- 
- 				port@2 {
- 					reg = <2>;

@@ -2,18 +2,20 @@ Subject: [PATCH] drm/mediatek: start MT6878 OVL atomically
 
 Queue OVL reset, interrupt clear and relay setup with the atomic
 display update to match the Tetris display controller handoff.
-
 ---
 
 diff --git a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
-index 3e8f4f5..66d6cb9 100644
 --- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
 +++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
-@@ -31,2 +31,3 @@
+@@ -29,6 +29,7 @@
+ #define DISP_REG_OVL_RST			0x0014
+ #define DISP_REG_OVL_ROI_SIZE			0x0020
  #define DISP_REG_OVL_DATAPATH_CON		0x0024
 +#define DISP_REG_OVL_PQ_LOOP_CON		0x02e0
  #define OVL_LAYER_SMI_ID_EN				BIT(0)
-@@ -154,6 +155,8 @@ struct mtk_disp_ovl_data {
+ #define OVL_BGCLR_SEL_IN				BIT(2)
+ #define OVL_LAYER_AFBC_EN(n)				BIT(4+n)
+@@ -154,6 +155,8 @@
  	bool supports_clrfmt_ext;
  	u32 vblank_irq_mask;
  	bool bypass_shadow;
@@ -22,7 +24,7 @@ index 3e8f4f5..66d6cb9 100644
  };
  
  /*
-@@ -274,7 +277,25 @@ void mtk_ovl_start(struct device *dev)
+@@ -274,9 +277,27 @@
  		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
  	}
  
@@ -48,7 +50,9 @@ index 3e8f4f5..66d6cb9 100644
 +		writel_relaxed(reg | BIT(8), ovl->regs + DISP_REG_OVL_SRC_CON);
 +	}
  }
-@@ -335,8 +342,12 @@ void mtk_ovl_config(struct device *dev, unsigned int w,
+ 
+ void mtk_ovl_stop(struct device *dev)
+@@ -335,8 +356,12 @@
  	mtk_ddp_write_relaxed(cmdq_pkt, OVL_COLOR_ALPHA, &ovl->cmdq_reg,
  			      ovl->regs, DISP_REG_OVL_ROI_BGCLR);
  
@@ -63,7 +67,7 @@ index 3e8f4f5..66d6cb9 100644
  }
  
  unsigned int mtk_ovl_layer_nr(struct device *dev)
-@@ -745,6 +768,8 @@ static const struct mtk_disp_ovl_data mt6878_ovl_2l_driver_data = {
+@@ -755,6 +780,8 @@
  	.num_formats = ARRAY_SIZE(mt8173_formats),
  	.vblank_irq_mask = OVL_FME_START_INT,
  	.bypass_shadow = true,

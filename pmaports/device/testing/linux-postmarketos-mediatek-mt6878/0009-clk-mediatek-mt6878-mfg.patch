@@ -1,8 +1,7 @@
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-index 898cd785b..cc0e66a18 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 +++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-@@ -835,6 +835,20 @@
+@@ -755,6 +755,20 @@
  			};
  		};
  
@@ -24,10 +23,9 @@ index 898cd785b..cc0e66a18 100644
  			compatible = "mediatek,mt6878-wdt",
  				     "mediatek,mt6589-wdt",
 diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
-index c022506df..9b7f93f6b 100644
 --- a/drivers/clk/mediatek/Makefile
 +++ b/drivers/clk/mediatek/Makefile
-@@ -34,7 +34,7 @@ obj-$(CONFIG_COMMON_CLK_MT6797_IMGSYS) += clk-mt6797-img.o
+@@ -34,7 +34,7 @@
  obj-$(CONFIG_COMMON_CLK_MT6797_MMSYS) += clk-mt6797-mm.o
  obj-$(CONFIG_COMMON_CLK_MT6797_VDECSYS) += clk-mt6797-vdec.o
  obj-$(CONFIG_COMMON_CLK_MT6797_VENCSYS) += clk-mt6797-venc.o
@@ -38,7 +36,6 @@ index c022506df..9b7f93f6b 100644
  obj-$(CONFIG_COMMON_CLK_MT2701_BDPSYS) += clk-mt2701-bdp.o
 diff --git a/drivers/clk/mediatek/clk-mt6878-mfg.c b/drivers/clk/mediatek/clk-mt6878-mfg.c
 new file mode 100644
-index 000000000..fa910c1b1
 --- /dev/null
 +++ b/drivers/clk/mediatek/clk-mt6878-mfg.c
 @@ -0,0 +1,137 @@
@@ -179,28 +176,10 @@ index 000000000..fa910c1b1
 +
 +MODULE_DESCRIPTION("MediaTek MT6878 MFG PLL clock driver");
 +MODULE_LICENSE("GPL");
-diff --git a/drivers/clk/mediatek/clk-mux.h b/drivers/clk/mediatek/clk-mux.h
-index 75b923f5f..2234627c3 100644
---- a/drivers/clk/mediatek/clk-mux.h
-+++ b/drivers/clk/mediatek/clk-mux.h
-@@ -126,6 +126,12 @@ extern const struct clk_ops mtk_mux_gate_hwv_fenc_clr_set_upd_ops;
- 			_width, _upd_ofs, _upd, CLK_SET_RATE_PARENT,	\
- 			mtk_mux_clr_set_upd_ops)
- 
-+#define MUX_CLR_SET(_id, _name, _parents, _mux_ofs,			\
-+			_mux_set_ofs, _mux_clr_ofs, _shift, _width)	\
-+	GATE_CLR_SET_UPD_FLAGS(_id, _name, _parents, _mux_ofs,		\
-+		_mux_set_ofs, _mux_clr_ofs, _shift, _width, 0, 0, -1,	\
-+		CLK_SET_RATE_PARENT, mtk_mux_clr_set_upd_ops)
-+
- #define MUX_GATE_HWV_FENC_CLR_SET_UPD_FLAGS(_id, _name, _parents,			\
- 				_mux_ofs, _mux_set_ofs, _mux_clr_ofs,			\
- 				_hwv_sta_ofs, _hwv_set_ofs, _hwv_clr_ofs,		\
 diff --git a/drivers/clk/mediatek/clk-mt6878-topckgen.c b/drivers/clk/mediatek/clk-mt6878-topckgen.c
-index ee5d7819a..fe52c9cc1 100644
 --- a/drivers/clk/mediatek/clk-mt6878-topckgen.c
 +++ b/drivers/clk/mediatek/clk-mt6878-topckgen.c
-@@ -1689,13 +1689,13 @@ static const struct mtk_mux top_muxes[] = {
+@@ -1689,13 +1689,13 @@
  		CLK_CFG_18_CLR/* set parent */, 16/* lsb */, 2/* width */,
  		23/* pdn */, CLK_CFG_UPDATE2/* upd ofs */,
  		TOP_MUX_MFGSC_REF_SHIFT/* upd shift */),

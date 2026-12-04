@@ -9,7 +9,6 @@ Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.co
 
 diff --git a/Documentation/devicetree/bindings/display/panel/samsung,s6e8fc3x02.yaml b/Documentation/devicetree/bindings/display/panel/samsung,s6e8fc3x02.yaml
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cd87926d756b2a2da362d73cfe56bdb5b500e0e
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/display/panel/samsung,s6e8fc3x02.yaml
 @@ -0,0 +1,65 @@
@@ -79,12 +78,11 @@ index 0000000000000000000000000000000000000000..6cd87926d756b2a2da362d73cfe56bdb
 +    };
 +...
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 407c5f6a268b2ec66e5d0eddae26b3368e4cb2cb..72c448ff191fbfec7b495b34257546db18d54af6 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -816,6 +816,18 @@ config DRM_PANEL_SAMSUNG_S6E3HA8
- 	select DRM_DISPLAY_DSC_HELPER
- 	select VIDEOMODE_HELPERS
+@@ -966,6 +966,18 @@
+ 	    Samsung AMB577PX01 (found in the Samsung S9 smartphone)
+ 
  
 +config DRM_PANEL_SAMSUNG_S6E8FC3X02
 +	tristate "Samsung S6E8FC3X02 DSI video mode panel"
@@ -102,11 +100,10 @@ index 407c5f6a268b2ec66e5d0eddae26b3368e4cb2cb..72c448ff191fbfec7b495b34257546db
  	tristate "Samsung S6E63J0X03 DSI command mode panel"
  	depends on OF
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 3615a761b44f9de0b4a653be157d8e0bcbc8f6b7..f85351462bf021467f9b8170421a9d9e4fd5d72d 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -81,6 +81,7 @@ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6D7AA0) += panel-samsung-s6d7aa0.o
- obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3FA7) += panel-samsung-s6e3fa7.o
+@@ -93,6 +93,7 @@
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3FC2X01) += panel-samsung-s6e3fc2x01.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3HA2) += panel-samsung-s6e3ha2.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3HA8) += panel-samsung-s6e3ha8.o
 +obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E8FC3X02) += panel-samsung-s6e8fc3x02.o
@@ -115,7 +112,6 @@ index 3615a761b44f9de0b4a653be157d8e0bcbc8f6b7..f85351462bf021467f9b8170421a9d9e
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E63M0_SPI) += panel-samsung-s6e63m0-spi.o
 diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e8fc3x02.c b/drivers/gpu/drm/panel/panel-samsung-s6e8fc3x02.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..54c18a7fa2ccc202922bb5d554958c8ba4c543bc
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-samsung-s6e8fc3x02.c
 @@ -0,0 +1,522 @@

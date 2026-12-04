@@ -11,29 +11,20 @@ SRAM, clock, reset and firmware sequencing remains a runtime gate.
 
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 ---
- .../power/mediatek,power-controller.yaml      |  1 +
- .../soc/mediatek/mediatek,mt6878-mfg-rpc.yaml | 37 +++++++++++++
- arch/arm64/boot/dts/mediatek/mt6878.dtsi      | 53 +++++++++++++++++++
- drivers/pmdomain/mediatek/mt6878-pm-domains.h | 31 +++++++++++
- drivers/pmdomain/mediatek/mtk-pm-domains.c    |  4 ++
- .../power/mediatek,mt6878-mfg-power.h         | 14 +++++
- 6 files changed, 140 insertions(+)
- create mode 100644 Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml
- create mode 100644 include/dt-bindings/power/mediatek,mt6878-mfg-power.h
 
 diff --git a/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml b/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
-index 500d989..80c6a3f 100644
 --- a/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
 +++ b/Documentation/devicetree/bindings/power/mediatek,power-controller.yaml
-@@ -25,4 +25,5 @@ properties:
+@@ -25,6 +25,7 @@
      enum:
        - mediatek,mt6735-power-controller
        - mediatek,mt6795-power-controller
 +      - mediatek,mt6878-mfg-power-controller
        - mediatek,mt6893-power-controller
+       - mediatek,mt8167-power-controller
+       - mediatek,mt8173-power-controller
 diff --git a/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml
 new file mode 100644
-index 0000000..cddbea7
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/soc/mediatek/mediatek,mt6878-mfg-rpc.yaml
 @@ -0,0 +1,37 @@
@@ -75,10 +66,9 @@ index 0000000..cddbea7
 +
 +...
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-index d29ca04..e9e9b2b 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 +++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-@@ -9,7 +9,8 @@
+@@ -9,6 +9,7 @@
  #include <dt-bindings/interrupt-controller/arm-gic.h>
  #include <dt-bindings/interrupt-controller/irq.h>
  #include <dt-bindings/phy/phy.h>
@@ -86,7 +76,6 @@ index d29ca04..e9e9b2b 100644
  #include <dt-bindings/power/mediatek,mt6878-power.h>
  #include <dt-bindings/reset/ti-syscon.h>
  #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
- #include "mt6878-pinfunc.h"
 @@ -896,6 +897,58 @@
  			};
  		};
@@ -147,7 +136,6 @@ index d29ca04..e9e9b2b 100644
  			compatible = "mediatek,mt6878-mfgpll-pll-ctrl",
  				     "syscon";
 diff --git a/drivers/pmdomain/mediatek/mt6878-pm-domains.h b/drivers/pmdomain/mediatek/mt6878-pm-domains.h
-index 6f3a71e..84a447f 100644
 --- a/drivers/pmdomain/mediatek/mt6878-pm-domains.h
 +++ b/drivers/pmdomain/mediatek/mt6878-pm-domains.h
 @@ -2,6 +2,7 @@
@@ -158,7 +146,7 @@ index 6f3a71e..84a447f 100644
  #include <dt-bindings/power/mediatek,mt6878-power.h>
  
  #include "mtk-pm-domains.h"
-@@ -71,4 +72,34 @@ static const struct scpsys_soc_data mt6878_scpsys_data = {
+@@ -71,4 +72,34 @@
  	.num_bus_prot_blocks = ARRAY_SIZE(scpsys_bus_prot_blocks_mt6878),
  };
  
@@ -194,23 +182,21 @@ index 6f3a71e..84a447f 100644
 +
  #endif /* __PMDOMAIN_MEDIATEK_MT6878_PM_DOMAINS_H */
 diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
-index 0ea312c..fcc2f59 100644
 --- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
 +++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
-@@ -912,6 +912,10 @@ static const struct of_device_id scpsys_of_match[] = {
- 		.compatible = "mediatek,mt6878-power-controller",
+@@ -1192,6 +1192,10 @@
  		.data = &mt6878_scpsys_data,
  	},
-+	{
+ 	{
 +		.compatible = "mediatek,mt6878-mfg-power-controller",
 +		.data = &mt6878_mfg_scpsys_data,
 +	},
- 	{
++	{
  		.compatible = "mediatek,mt6893-power-controller",
  		.data = &mt6893_scpsys_data,
+ 	},
 diff --git a/include/dt-bindings/power/mediatek,mt6878-mfg-power.h b/include/dt-bindings/power/mediatek,mt6878-mfg-power.h
 new file mode 100644
-index 0000000..fb71c2b
 --- /dev/null
 +++ b/include/dt-bindings/power/mediatek,mt6878-mfg-power.h
 @@ -0,0 +1,14 @@

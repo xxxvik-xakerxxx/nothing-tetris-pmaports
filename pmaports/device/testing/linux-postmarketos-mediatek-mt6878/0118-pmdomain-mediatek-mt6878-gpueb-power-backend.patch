@@ -10,7 +10,97 @@ This is a transport-owner integration API, not an active hardware driver.
 No DT/provider registration, firmware handshake, regulator or clock writes.
 A proven GPUEB transport/session and held dependencies remain prerequisites.
 CSF firmware, Panthor activation and GPU performance states are not provided.
+---
 
+diff --git a/drivers/pmdomain/mediatek/Kconfig b/drivers/pmdomain/mediatek/Kconfig
+--- a/drivers/pmdomain/mediatek/Kconfig
++++ b/drivers/pmdomain/mediatek/Kconfig
+@@ -2,6 +2,18 @@
+ 
+ menu "MediaTek PM Domains"
+ 	depends on ARCH_MEDIATEK || COMPILE_TEST
++
++config MTK_MT6878_GPUEB_POWER
++	tristate "MT6878 GPUEB power transaction backend"
++	depends on PM
++	depends on ARM64 || COMPILE_TEST
++	depends on !CPU_BIG_ENDIAN
++	select PM_GENERIC_DOMAINS
++	help
++	  Build the whole-GPU domain adapter for an audited GPUEB transport owner.
++	  Does not register a provider or access hardware by itself. The owner
++	  must establish exclusive firmware/session and power dependencies before
++	  publishing a domain. Leave disabled until those dependencies are proven.
+ 
+ config MTK_SCPSYS
+ 	bool "MediaTek SCPSYS Support"
+diff --git a/drivers/pmdomain/mediatek/Makefile b/drivers/pmdomain/mediatek/Makefile
+--- a/drivers/pmdomain/mediatek/Makefile
++++ b/drivers/pmdomain/mediatek/Makefile
+@@ -1,5 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-$(CONFIG_MTK_MFG_PM_DOMAIN)		+= mtk-mfg-pmdomain.o
++obj-$(CONFIG_MTK_MT6878_GPUEB_POWER) += mt6878-gpueb-power.o
+ obj-$(CONFIG_MTK_SCPSYS)		+= mtk-scpsys.o
+ obj-$(CONFIG_MTK_SCPSYS_PM_DOMAINS) 	+= mtk-pm-domains.o
+ obj-$(CONFIG_AIROHA_CPU_PM_DOMAIN) 	+= airoha-cpu-pmdomain.o
+diff --git a/drivers/pmdomain/mediatek/mt6878-gpueb-power.c b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
+@@ -0,0 +1,52 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/export.h>
++#include <linux/module.h>
++#include <linux/soc/mediatek/mt6878-gpueb-power.h>
++
++static int mt6878_gpueb_domain_transition(struct generic_pm_domain *genpd, bool on)
++{
++	struct mt6878_gpueb_domain *domain =
++		container_of(genpd, struct mt6878_gpueb_domain, genpd);
++	int ret;
++
++	mutex_lock(domain->session_lock);
++	ret = mt6878_gpueb_power_step(&domain->state, domain->ops, domain->ctx, on);
++	mutex_unlock(domain->session_lock);
++	return ret;
++}
++
++static int mt6878_gpueb_domain_on(struct generic_pm_domain *genpd)
++{
++	return mt6878_gpueb_domain_transition(genpd, true);
++}
++
++static int mt6878_gpueb_domain_off(struct generic_pm_domain *genpd)
++{
++	return mt6878_gpueb_domain_transition(genpd, false);
++}
++
++int mt6878_gpueb_domain_prepare(struct mt6878_gpueb_domain *domain,
++			       const struct mt6878_gpueb_power_ops *ops,
++			       void *ctx, struct mutex *session_lock)
++{
++	int ret;
++
++	if (!domain || !session_lock)
++		return -EINVAL;
++	mutex_lock(session_lock);
++	ret = mt6878_gpueb_power_arm(&domain->state, ops, ctx);
++	if (!ret) {
++		domain->ops = ops;
++		domain->ctx = ctx;
++		domain->session_lock = session_lock;
++		domain->genpd.name = "mt6878-gpueb-mfg";
++		domain->genpd.power_on = mt6878_gpueb_domain_on;
++		domain->genpd.power_off = mt6878_gpueb_domain_off;
++	}
++	mutex_unlock(session_lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mt6878_gpueb_domain_prepare);
++
++MODULE_DESCRIPTION("MT6878 GPUEB-owned whole-GPU power transaction backend");
++MODULE_LICENSE("GPL");
 diff --git a/include/linux/soc/mediatek/mt6878-gpueb-power-core.h b/include/linux/soc/mediatek/mt6878-gpueb-power-core.h
 new file mode 100644
 --- /dev/null
@@ -225,87 +315,3 @@ new file mode 100644
 +			       const struct mt6878_gpueb_power_ops *ops,
 +			       void *ctx, struct mutex *session_lock);
 +#endif
-diff --git a/drivers/pmdomain/mediatek/mt6878-gpueb-power.c b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
-new file mode 100644
---- /dev/null
-+++ b/drivers/pmdomain/mediatek/mt6878-gpueb-power.c
-@@ -0,0 +1,52 @@
-+// SPDX-License-Identifier: GPL-2.0-only
-+#include <linux/export.h>
-+#include <linux/module.h>
-+#include <linux/soc/mediatek/mt6878-gpueb-power.h>
-+
-+static int mt6878_gpueb_domain_transition(struct generic_pm_domain *genpd, bool on)
-+{
-+	struct mt6878_gpueb_domain *domain =
-+		container_of(genpd, struct mt6878_gpueb_domain, genpd);
-+	int ret;
-+
-+	mutex_lock(domain->session_lock);
-+	ret = mt6878_gpueb_power_step(&domain->state, domain->ops, domain->ctx, on);
-+	mutex_unlock(domain->session_lock);
-+	return ret;
-+}
-+
-+static int mt6878_gpueb_domain_on(struct generic_pm_domain *genpd)
-+{
-+	return mt6878_gpueb_domain_transition(genpd, true);
-+}
-+
-+static int mt6878_gpueb_domain_off(struct generic_pm_domain *genpd)
-+{
-+	return mt6878_gpueb_domain_transition(genpd, false);
-+}
-+
-+int mt6878_gpueb_domain_prepare(struct mt6878_gpueb_domain *domain,
-+			       const struct mt6878_gpueb_power_ops *ops,
-+			       void *ctx, struct mutex *session_lock)
-+{
-+	int ret;
-+
-+	if (!domain || !session_lock)
-+		return -EINVAL;
-+	mutex_lock(session_lock);
-+	ret = mt6878_gpueb_power_arm(&domain->state, ops, ctx);
-+	if (!ret) {
-+		domain->ops = ops;
-+		domain->ctx = ctx;
-+		domain->session_lock = session_lock;
-+		domain->genpd.name = "mt6878-gpueb-mfg";
-+		domain->genpd.power_on = mt6878_gpueb_domain_on;
-+		domain->genpd.power_off = mt6878_gpueb_domain_off;
-+	}
-+	mutex_unlock(session_lock);
-+	return ret;
-+}
-+EXPORT_SYMBOL_GPL(mt6878_gpueb_domain_prepare);
-+
-+MODULE_DESCRIPTION("MT6878 GPUEB-owned whole-GPU power transaction backend");
-+MODULE_LICENSE("GPL");
-diff --git a/drivers/pmdomain/mediatek/Makefile b/drivers/pmdomain/mediatek/Makefile
---- a/drivers/pmdomain/mediatek/Makefile
-+++ b/drivers/pmdomain/mediatek/Makefile
-@@ -1,2 +1,3 @@
- # SPDX-License-Identifier: GPL-2.0-only
-+obj-$(CONFIG_MTK_MT6878_GPUEB_POWER) += mt6878-gpueb-power.o
- obj-$(CONFIG_MTK_SCPSYS)		+= mtk-scpsys.o
-diff --git a/drivers/pmdomain/mediatek/Kconfig b/drivers/pmdomain/mediatek/Kconfig
---- a/drivers/pmdomain/mediatek/Kconfig
-+++ b/drivers/pmdomain/mediatek/Kconfig
-@@ -4,4 +4,16 @@
- 	depends on ARCH_MEDIATEK || COMPILE_TEST
- 
-+config MTK_MT6878_GPUEB_POWER
-+	tristate "MT6878 GPUEB power transaction backend"
-+	depends on PM
-+	depends on ARM64 || COMPILE_TEST
-+	depends on !CPU_BIG_ENDIAN
-+	select PM_GENERIC_DOMAINS
-+	help
-+	  Build the whole-GPU domain adapter for an audited GPUEB transport owner.
-+	  Does not register a provider or access hardware by itself. The owner
-+	  must establish exclusive firmware/session and power dependencies before
-+	  publishing a domain. Leave disabled until those dependencies are proven.
-+
- config MTK_SCPSYS
- 	bool "MediaTek SCPSYS Support"

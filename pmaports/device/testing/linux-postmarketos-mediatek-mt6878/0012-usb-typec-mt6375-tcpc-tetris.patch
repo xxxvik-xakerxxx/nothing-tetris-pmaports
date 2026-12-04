@@ -1,6 +1,7 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -5,6 +5,7 @@
+@@ -7,6 +7,7 @@
  #include "mt6878.dtsi"
  #include <dt-bindings/gpio/gpio.h>
  #include <dt-bindings/input/input.h>
@@ -8,8 +9,7 @@
  
  / {
  	model = "Nothing CMF Phone 1";
-@@ -127,7 +128,38 @@
- 		status = "disabled";
+@@ -142,6 +143,37 @@
  	};
  };
  
@@ -47,25 +47,7 @@
  &i2c5 {
  	#address-cells = <1>;
  	#size-cells = <0>;
-@@ -105,6 +141,14 @@
- 		};
- 	};
- 
-+	rt1711h_int_default: rt1711h-int-default {
-+		pins-int {
-+			pinmux = <PINMUX_GPIO41__FUNC_GPIO41>;
-+			input-enable;
-+			bias-pull-up;
-+		};
-+	};
-+
- 	touch_pins_default: touch-default {
- 		pins-i2c {
- 			pinmux = <PINMUX_GPIO129__FUNC_SCL2>,
-
---- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts	2026-07-29 12:29:14
-+++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts	2026-07-29 12:33:38
-@@ -185,6 +185,25 @@
+@@ -161,6 +193,25 @@
  			#io-channel-cells = <1>;
  		};
  
@@ -91,8 +73,24 @@
  	};
  };
  
---- a/drivers/mfd/mt6375.c	2026-07-29 12:29:14
-+++ b/drivers/mfd/mt6375.c	2026-07-29 12:40:55
+@@ -569,6 +620,14 @@
+ 		};
+ 	};
+ 
++	rt1711h_int_default: rt1711h-int-default {
++		pins-int {
++			pinmux = <PINMUX_GPIO41__FUNC_GPIO41>;
++			input-enable;
++			bias-pull-up;
++		};
++	};
++
+ 	touch_pins_default: touch-default {
+ 		pins-i2c {
+ 			pinmux = <PINMUX_GPIO129__FUNC_SCL2>,
+diff --git a/drivers/mfd/mt6375.c b/drivers/mfd/mt6375.c
+--- a/drivers/mfd/mt6375.c
++++ b/drivers/mfd/mt6375.c
 @@ -1,15 +1,19 @@
  // SPDX-License-Identifier: GPL-2.0
  /*
@@ -129,7 +127,7 @@
  #define MT6375_REG_HK2_END	0x04ff
  #define MT6375_BANK_TCPC_RT2	0xf2
  #define MT6375_REG_RT2_START	0xf200
-@@ -37,6 +45,12 @@
+@@ -37,6 +46,12 @@
  
  struct mt6375 {
  	struct i2c_client *clients[MT6375_SLAVE_MAX];
@@ -142,11 +140,10 @@
  };
  
  static const u8 mt6375_slave_addr[MT6375_SLAVE_MAX] = {
-@@ -138,11 +152,177 @@
- 	.readable_reg = mt6375_accessible_reg,
+@@ -139,10 +154,176 @@
  	.writeable_reg = mt6375_accessible_reg,
  };
-+
+ 
 +static void mt6375_irq_bus_lock(struct irq_data *data)
 +{
 +	struct mt6375 *mt6375 = irq_data_get_irq_chip_data(data);
@@ -239,7 +236,7 @@
 +				MT6375_IRQ_REGS);
 +	if (ret)
 +		pr_warn("mt6375: failed to ack irq status: %d\n", ret);
- 
++
 +	for (i = 0; i < MT6375_IRQ_REGS; i++) {
 +		if (!events[i] || i == MT6375_GM30_EVT / 8)
 +			continue;
@@ -321,7 +318,7 @@
  	unsigned int id;
  	unsigned int i;
  	int ret;
-@@ -150,6 +330,7 @@
+@@ -150,6 +331,7 @@
  	mt6375 = devm_kzalloc(&client->dev, sizeof(*mt6375), GFP_KERNEL);
  	if (!mt6375)
  		return -ENOMEM;
@@ -329,7 +326,7 @@
  
  	for (i = 0; i < MT6375_SLAVE_MAX; i++) {
  		if (i == MT6375_SLAVE_PMU) {
-@@ -167,12 +348,12 @@
+@@ -167,12 +349,12 @@
  					     mt6375_slave_addr[i]);
  	}
  
@@ -337,17 +334,18 @@
 -				  &mt6375_regmap_config);
 -	if (IS_ERR(regmap))
 -		return PTR_ERR(regmap);
+-
+-	ret = regmap_read(regmap, MT6375_REG_DEV_INFO, &id);
 +	mt6375->regmap = devm_regmap_init(&client->dev, &mt6375_regmap_bus,
 +					  mt6375, &mt6375_regmap_config);
 +	if (IS_ERR(mt6375->regmap))
 +		return PTR_ERR(mt6375->regmap);
- 
--	ret = regmap_read(regmap, MT6375_REG_DEV_INFO, &id);
++
 +	ret = regmap_read(mt6375->regmap, MT6375_REG_DEV_INFO, &id);
  	if (ret)
  		return dev_err_probe(&client->dev, ret,
  				     "failed to read device ID\n");
-@@ -181,9 +362,12 @@
+@@ -181,8 +363,11 @@
  				     "unexpected device ID 0x%02x\n", id);
  
  	i2c_set_clientdata(client, mt6375);
@@ -356,14 +354,14 @@
 +	ret = mt6375_add_irq_chip(client, mt6375);
 +	if (ret)
 +		return ret;
- 
-+	dev_info(&client->dev, "MT6375 revision %u initialized\n", id & 0x0f);
 +
++	dev_info(&client->dev, "MT6375 revision %u initialized\n", id & 0x0f);
+ 
  	return devm_of_platform_populate(&client->dev);
  }
- 
---- a/drivers/usb/typec/tcpm/Kconfig	2025-12-10 19:37:21
-+++ b/drivers/usb/typec/tcpm/Kconfig	2026-07-29 12:33:05
+diff --git a/drivers/usb/typec/tcpm/Kconfig b/drivers/usb/typec/tcpm/Kconfig
+--- a/drivers/usb/typec/tcpm/Kconfig
++++ b/drivers/usb/typec/tcpm/Kconfig
 @@ -46,6 +46,16 @@
  	  This driver can also be built as a module. The module
  	  will be called "tcpci_mt6370".
@@ -381,8 +379,9 @@
  config TYPEC_TCPCI_MAXIM
  	tristate "Maxim TCPCI based Type-C chip driver"
  	help
---- a/drivers/usb/typec/tcpm/Makefile	2025-12-10 19:37:21
-+++ b/drivers/usb/typec/tcpm/Makefile	2026-07-29 12:33:13
+diff --git a/drivers/usb/typec/tcpm/Makefile b/drivers/usb/typec/tcpm/Makefile
+--- a/drivers/usb/typec/tcpm/Makefile
++++ b/drivers/usb/typec/tcpm/Makefile
 @@ -7,6 +7,7 @@
  obj-$(CONFIG_TYPEC_RT1711H)		+= tcpci_rt1711h.o
  obj-$(CONFIG_TYPEC_MT6360)		+= tcpci_mt6360.o
@@ -391,8 +390,10 @@
  obj-$(CONFIG_TYPEC_TCPCI_MAXIM)		+= tcpci_maxim.o
  tcpci_maxim-y				+= tcpci_maxim_core.o maxim_contaminant.o
  obj-$(CONFIG_TYPEC_QCOM_PMIC)		+= qcom/
+diff --git a/drivers/usb/typec/tcpm/tcpci_mt6375.c b/drivers/usb/typec/tcpm/tcpci_mt6375.c
+new file mode 100644
 --- /dev/null
-+++ b/drivers/usb/typec/tcpm/tcpci_mt6375.c	2026-07-29 12:40:55
++++ b/drivers/usb/typec/tcpm/tcpci_mt6375.c
 @@ -0,0 +1,265 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*

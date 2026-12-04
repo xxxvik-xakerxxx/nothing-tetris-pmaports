@@ -1,8 +1,24 @@
+diff --git a/MAINTAINERS b/MAINTAINERS
+--- a/MAINTAINERS
++++ b/MAINTAINERS
+@@ -21788,6 +21788,13 @@
+ S:	Supported
+ F:	drivers/net/wireless/purelifi/
+ 
++PUYA PD9302A LENS VOICE COIL DRIVER
++M:	xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++L:	linux-media@vger.kernel.org
++S:	Maintained
++F:	Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml
++F:	drivers/media/i2c/pd9302a.c
++
+ PVRUSB2 VIDEO4LINUX DRIVER
+ M:	Mike Isely <isely@pobox.com>
+ L:	pvrusb2@isely.net	(subscribers-only)
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
-index e6d7dfe..0c784e9 100644
 --- a/drivers/media/i2c/Kconfig
 +++ b/drivers/media/i2c/Kconfig
-@@ -856,6 +856,14 @@ config VIDEO_DW9807_VCM
+@@ -926,6 +926,14 @@
  	  capability. This is designed for linear control of
  	  voice coil motors, controlled via I2C serial interface.
  
@@ -18,20 +34,18 @@ index e6d7dfe..0c784e9 100644
  
  menu "Flash devices"
 diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
-index 5de06f8..413c096 100644
 --- a/drivers/media/i2c/Makefile
 +++ b/drivers/media/i2c/Makefile
-@@ -92,6 +92,7 @@ obj-$(CONFIG_VIDEO_OV9734) += ov9734.o
+@@ -126,6 +126,7 @@
  obj-$(CONFIG_VIDEO_RDACM20) += rdacm20.o
  obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
  obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
 +obj-$(CONFIG_VIDEO_PD9302A) += pd9302a.o
  obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
  obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
- obj-$(CONFIG_VIDEO_S5K6A3) += s5k6a3.o
 diff --git a/drivers/media/i2c/pd9302a.c b/drivers/media/i2c/pd9302a.c
 new file mode 100644
-index 0000000..32be820
 --- /dev/null
 +++ b/drivers/media/i2c/pd9302a.c
 @@ -0,0 +1,368 @@
@@ -403,21 +417,3 @@ index 0000000..32be820
 +MODULE_AUTHOR("xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>");
 +MODULE_DESCRIPTION("Puya Semiconductor PD9302A VCM driver");
 +MODULE_LICENSE("GPL");
-diff --git a/MAINTAINERS b/MAINTAINERS
-index 8085c64..5b880e6 100644
---- a/MAINTAINERS
-+++ b/MAINTAINERS
-@@ -20756,6 +20756,13 @@ L:	linux-wireless@vger.kernel.org
- S:	Supported
- F:	drivers/net/wireless/purelifi/
- 
-+PUYA PD9302A LENS VOICE COIL DRIVER
-+M:	xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
-+L:	linux-media@vger.kernel.org
-+S:	Maintained
-+F:	Documentation/devicetree/bindings/media/i2c/puya,pd9302a.yaml
-+F:	drivers/media/i2c/pd9302a.c
-+
- PVRUSB2 VIDEO4LINUX DRIVER
- M:	Mike Isely <isely@pobox.com>
- L:	pvrusb2@isely.net	(subscribers-only)

@@ -14,28 +14,59 @@ read permission or electrical accessibility: booting the diagnostic still
 requires an explicit controlled experiment with USB/SSH recovery available.
 
 The disabled fixture is not included by any shipping or diagnostic DTB.
+---
 
-diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
---- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
-+++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
-@@ -708,3 +708,4 @@
- #include "mt6878-modem-pm.h"
-+#include "mt6878-modem-preflight.h"
- 
- static struct
-@@ -1123,2 +1124,5 @@
- static const struct of_device_id scpsys_of_match[] = {
-+	{
-+		.compatible = "mediatek,mt6878-modem-preflight",
-+	},
- 	{
-@@ -1187,3 +1192,6 @@
- 	int ret;
- 
-+	if (of_device_is_compatible(np, "mediatek,mt6878-modem-preflight"))
-+		return mt6878_modem_preflight(pdev);
-+
- 	soc = of_device_get_match_data(&pdev->dev);
+diff --git a/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml b/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml
+@@ -0,0 +1,25 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/power/mediatek,mt6878-modem-preflight.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++title: MediaTek MT6878 read-only modem preflight diagnostic
++maintainers:
++  - Tetris port maintainers <xxxviktor.lyskoxxx@gmail.com>
++description: |
++  Explicit diagnostic child of the MT6878 SPM syscon. Reads five power,
++  isolation and bus-protection registers once. Never registers a power-domain
++  provider, owns reset, enables clocks or starts modem firmware.
++properties:
++  compatible:
++    const: mediatek,mt6878-modem-preflight
++  access-controllers:
++    minItems: 2
++    maxItems: 2
++    items:
++      - description: MT6878 IFR syscon at 0x10001000
++      - description: MT6878 NEMICFG AO memory syscon at 0x10270000
++required:
++  - compatible
++  - access-controllers
++additionalProperties: false
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi b/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/* Unincluded fixture. Include/enable only for an approved diagnostic boot. */
++&soc {
++	nemicfg_md_preflight: syscon@10270000 {
++		compatible = "mediatek,mt6878-nemicfg_ao_mem_reg_bus", "syscon";
++		reg = <0x10270000 0x1000>;
++		status = "disabled";
++	};
++};
++&scpsys {
++	md_preflight: modem-preflight {
++		compatible = "mediatek,mt6878-modem-preflight";
++		access-controllers = <&infracfg_ao>, <&nemicfg_md_preflight>;
++		status = "disabled";
++	};
++};
 diff --git a/drivers/pmdomain/mediatek/mt6878-modem-preflight.h b/drivers/pmdomain/mediatek/mt6878-modem-preflight.h
 new file mode 100644
 --- /dev/null
@@ -166,54 +197,34 @@ new file mode 100644
 +	of_node_put(nemi);
 +	return ret;
 +}
-diff --git a/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml b/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml
-new file mode 100644
---- /dev/null
-+++ b/Documentation/devicetree/bindings/power/mediatek,mt6878-modem-preflight.yaml
-@@ -0,0 +1,25 @@
-+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-+%YAML 1.2
-+---
-+$id: http://devicetree.org/schemas/power/mediatek,mt6878-modem-preflight.yaml#
-+$schema: http://devicetree.org/meta-schemas/core.yaml#
-+title: MediaTek MT6878 read-only modem preflight diagnostic
-+maintainers:
-+  - Tetris port maintainers <xxxviktor.lyskoxxx@gmail.com>
-+description: |
-+  Explicit diagnostic child of the MT6878 SPM syscon. Reads five power,
-+  isolation and bus-protection registers once. Never registers a power-domain
-+  provider, owns reset, enables clocks or starts modem firmware.
-+properties:
-+  compatible:
-+    const: mediatek,mt6878-modem-preflight
-+  access-controllers:
-+    minItems: 2
-+    maxItems: 2
-+    items:
-+      - description: MT6878 IFR syscon at 0x10001000
-+      - description: MT6878 NEMICFG AO memory syscon at 0x10270000
-+required:
-+  - compatible
-+  - access-controllers
-+additionalProperties: false
-diff --git a/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi b/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi
-new file mode 100644
---- /dev/null
-+++ b/arch/arm64/boot/dts/mediatek/mt6878-disabled-modem-preflight.dtsi
-@@ -0,0 +1,16 @@
-+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-+/* Unincluded fixture. Include/enable only for an approved diagnostic boot. */
-+&soc {
-+	nemicfg_md_preflight: syscon@10270000 {
-+		compatible = "mediatek,mt6878-nemicfg_ao_mem_reg_bus", "syscon";
-+		reg = <0x10270000 0x1000>;
-+		status = "disabled";
-+	};
-+};
-+&scpsys {
-+	md_preflight: modem-preflight {
-+		compatible = "mediatek,mt6878-modem-preflight";
-+		access-controllers = <&infracfg_ao>, <&nemicfg_md_preflight>;
-+		status = "disabled";
-+	};
-+};
+diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+@@ -928,6 +928,7 @@
+ }
+ 
+ #include "mt6878-modem-pm.h"
++#include "mt6878-modem-preflight.h"
+ 
+ static struct
+ generic_pm_domain *scpsys_add_one_domain(struct scpsys *scpsys, struct device_node *node)
+@@ -1387,6 +1388,9 @@
+ 
+ static const struct of_device_id scpsys_of_match[] = {
+ 	{
++		.compatible = "mediatek,mt6878-modem-preflight",
++	},
++	{
+ 		.compatible = "mediatek,mt6878-modem-power-controller",
+ 		.data = &mt6878_md_scpsys_data,
+ 	},
+@@ -1470,6 +1474,9 @@
+ 	struct scpsys *scpsys;
+ 	int num_domains, ret;
+ 
++	if (of_device_is_compatible(np, "mediatek,mt6878-modem-preflight"))
++		return mt6878_modem_preflight(pdev);
++
+ 	soc = of_device_get_match_data(&pdev->dev);
+ 	if (!soc) {
+ 		dev_err(&pdev->dev, "no power controller data\n");

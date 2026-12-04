@@ -1,18 +1,28 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -146,6 +146,12 @@
+@@ -60,6 +60,12 @@
+ 
+ 			gpios = <&pio 54 GPIO_ACTIVE_LOW>;
+ 		};
++	};
++
++	battery-monitor {
++		compatible = "mediatek,mt6375-battery-monitor";
++		io-channels = <&mt6375_adc 4>, <&mt6375_adc 1>;
++		io-channel-names = "battery-voltage", "usb-voltage";
+ 	};
+ };
+ 
+@@ -146,6 +152,7 @@
  			compatible = "mediatek,mt6375-adc";
  			#io-channel-cells = <1>;
  		};
 +
-+		battery-monitor {
-+			compatible = "mediatek,mt6375-battery-monitor";
-+			io-channels = <&mt6375_adc 4>, <&mt6375_adc 1>;
-+			io-channel-names = "battery-voltage", "usb-voltage";
-+		};
  	};
  };
  
+diff --git a/drivers/iio/adc/mt6375-adc.c b/drivers/iio/adc/mt6375-adc.c
 --- a/drivers/iio/adc/mt6375-adc.c
 +++ b/drivers/iio/adc/mt6375-adc.c
 @@ -73,7 +73,7 @@
@@ -52,12 +62,13 @@
  	default:
 -		*value = 2500;
 -		break;
+-	}
+-
+-	return IIO_VAL_INT;
 +		*value = 2;
 +		*value2 = 500000;
 +		return IIO_VAL_INT_PLUS_MICRO;
- 	}
--
--	return IIO_VAL_INT;
++	}
  }
  
  static int mt6375_adc_read_raw(struct iio_dev *indio_dev,
@@ -70,11 +81,12 @@
  	case IIO_CHAN_INFO_OFFSET:
  		*value = channel->channel == MT6375_ADC_TEMPJC ? -56 : 0;
  		return IIO_VAL_INT;
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1097,4 +1097,12 @@
- 	  the state of charge, temperature, cycle count, actual and design
- 	  capacity, etc.
+@@ -1186,4 +1186,12 @@
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
  
 +config BATTERY_MT6375_MONITOR
 +	tristate "MediaTek MT6375 read-only battery monitor"
@@ -85,13 +97,16 @@
 +	  Type-C roles, current limits or the fuel gauge.
 +
  endif # POWER_SUPPLY
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
 --- a/drivers/power/supply/Makefile
 +++ b/drivers/power/supply/Makefile
-@@ -125,3 +125,4 @@
- obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
- obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+@@ -133,3 +133,4 @@
  obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
 +obj-$(CONFIG_BATTERY_MT6375_MONITOR)	+= mt6375-monitor.o
+diff --git a/drivers/power/supply/mt6375-monitor.c b/drivers/power/supply/mt6375-monitor.c
+new file mode 100644
 --- /dev/null
 +++ b/drivers/power/supply/mt6375-monitor.c
 @@ -0,0 +1,239 @@
@@ -334,38 +349,3 @@
 +
 +MODULE_DESCRIPTION("MediaTek MT6375 read-only power supply monitor");
 +MODULE_LICENSE("GPL");
-
-From: xxxvik-xakerxxx <xxxviktor.lyskoxxx@gmail.com>
-Subject: [PATCH] power: supply: mt6375: register monitor on platform bus
-
-The read-only MT6375 monitor is a platform driver. Keep the ADC child
-under the MT6375 device, but describe the monitor itself as a top-level
-platform device so it probes without relying on MT6375 MFD child
-enumeration.
-
---- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-+++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -61,6 +61,12 @@
- 			gpios = <&pio 54 GPIO_ACTIVE_LOW>;
- 		};
- 	};
-+
-+	battery-monitor {
-+		compatible = "mediatek,mt6375-battery-monitor";
-+		io-channels = <&mt6375_adc 4>, <&mt6375_adc 1>;
-+		io-channel-names = "battery-voltage", "usb-voltage";
-+	};
- };
- 
- &i2c2 {
-@@ -147,11 +153,6 @@
- 			#io-channel-cells = <1>;
- 		};
- 
--		battery-monitor {
--			compatible = "mediatek,mt6375-battery-monitor";
--			io-channels = <&mt6375_adc 4>, <&mt6375_adc 1>;
--			io-channel-names = "battery-voltage", "usb-voltage";
--		};
- 	};
- };

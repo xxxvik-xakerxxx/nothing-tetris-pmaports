@@ -13,16 +13,11 @@ is handled immediately. The periodic evaluation remains as a fallback.
 
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 ---
- .../nothing,tetris-charging-policy.yaml         |   6 +
- .../boot/dts/mediatek/mt6878-nothing-tetris.dts |   5 +-
- drivers/power/supply/Kconfig                    |   2 +
- .../nothing-tetris-charging-policy.c            | 142 +++++++++++++++---
- 4 files changed, 135 insertions(+), 20 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml b/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml
 --- a/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml
 +++ b/Documentation/devicetree/bindings/power/supply/nothing,tetris-charging-policy.yaml
-@@ -27,10 +27,15 @@ properties:
+@@ -26,10 +26,15 @@
      $ref: /schemas/types.yaml#/definitions/phandle
      description: Charger power supply controlled by the policy.
  
@@ -38,7 +33,7 @@ diff --git a/Documentation/devicetree/bindings/power/supply/nothing,tetris-charg
  
  additionalProperties: false
  
-@@ -40,4 +45,5 @@ examples:
+@@ -39,4 +44,5 @@
          compatible = "nothing,tetris-charging-policy";
          battery-supply = <&battery_gauge>;
          charger-supply = <&charger>;
@@ -56,7 +51,7 @@ diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64
  		constant-charge-voltage-max-microvolt = <4490000>;
  		factory-internal-resistance-micro-ohms = <74000>;
  		ocv-capacity-celsius = <25>;
-@@ -90,6 +90,7 @@
+@@ -91,6 +91,7 @@
  		compatible = "nothing,tetris-charging-policy";
  		battery-supply = <&mt6375_gauge>;
  		charger-supply = <&mt6375_charger>;
@@ -64,8 +59,8 @@ diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64
  	};
  };
  
-@@ -204,7 +205,7 @@
- 			#io-channel-cells = <1>;
+@@ -265,7 +266,7 @@
+ 			compatible = "mediatek,mt6375-charger";
  		};
  
 -		tcpc {
@@ -76,7 +71,7 @@ diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1125,6 +1125,8 @@ config CHARGER_NOTHING_TETRIS_POLICY
+@@ -1215,6 +1215,8 @@
  	depends on OF
  	depends on CHARGER_MT6375
  	depends on BATTERY_MT6375_GAUGE_MONITOR
@@ -88,7 +83,7 @@ diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/power/supply/nothing-tetris-charging-policy.c
 --- a/drivers/power/supply/nothing-tetris-charging-policy.c
 +++ b/drivers/power/supply/nothing-tetris-charging-policy.c
-@@ -12,10 +12,13 @@
+@@ -13,10 +13,13 @@
  
  #define TETRIS_POLICY_POLL_INTERVAL	(10 * HZ)
  
@@ -104,7 +99,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  
  /* POWER_SUPPLY_PROP_TEMP uses tenths of a degree Celsius. */
  #define TETRIS_POLICY_COLD_STOP		0
-@@ -35,10 +38,13 @@ struct tetris_charging_policy {
+@@ -36,10 +39,13 @@
  	struct device *dev;
  	struct power_supply *gauge;
  	struct power_supply *charger;
@@ -118,7 +113,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  	bool zone_valid;
  	bool suspended;
  };
-@@ -72,15 +78,17 @@ static int tetris_policy_property_matches(struct tetris_charging_policy *policy,
+@@ -73,15 +79,17 @@
  }
  
  static bool tetris_policy_needs_programming(struct tetris_charging_policy *policy,
@@ -139,23 +134,24 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  		return true;
  	if (tetris_policy_property_matches(policy,
  					   POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT,
-@@ -102,24 +110,26 @@ static bool tetris_policy_needs_programming(struct tetris_charging_policy *policy,
+@@ -97,10 +105,12 @@
  
  	return tetris_policy_property_matches(policy,
  					      POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 -					      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
-+					      charge_behaviour);
- }
- 
+-}
+-
 -static int tetris_policy_program(struct tetris_charging_policy *policy, int cv_uv)
++					      charge_behaviour);
++}
++
 +static int tetris_policy_program(struct tetris_charging_policy *policy,
 +				 int input_current_ua, int charge_current_ua,
 +				 int cv_uv, int charge_behaviour)
  {
  	int ret;
  
- 	ret = tetris_policy_inhibit(policy);
- 	if (ret)
+@@ -109,13 +119,13 @@
  		return ret;
  
  	ret = tetris_policy_set(policy, POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
@@ -170,13 +166,12 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
 +				charge_current_ua);
  	if (ret)
  		return ret;
-@@ -135,8 +145,60 @@ static int tetris_policy_program(struct tetris_charging_policy *policy, int cv_uv)
- 	if (ret)
+ 
+@@ -134,7 +144,59 @@
  		return ret;
  
--	return tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ 	return tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 -				 POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
-+	return tetris_policy_set(policy, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 +				 charge_behaviour);
 +}
 +
@@ -233,7 +228,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  }
  
  static enum tetris_policy_zone
-@@ -177,30 +239,41 @@ static int tetris_policy_evaluate(struct tetris_charging_policy *policy)
+@@ -177,30 +239,41 @@
  {
  	union power_supply_propval val;
  	enum tetris_policy_zone zone;
@@ -281,7 +276,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  	if (ret) {
  		tetris_policy_inhibit(policy);
  		dev_warn_ratelimited(policy->dev,
-@@ -210,6 +283,20 @@ static int tetris_policy_evaluate(struct tetris_charging_policy *policy)
+@@ -210,6 +283,20 @@
  	return ret;
  }
  
@@ -302,7 +297,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  static void tetris_policy_work(struct work_struct *work)
  {
  	struct tetris_charging_policy *policy =
-@@ -229,6 +316,9 @@ static void tetris_policy_stop(void *data)
+@@ -229,6 +316,9 @@
  {
  	struct tetris_charging_policy *policy = data;
  
@@ -312,7 +307,7 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  	cancel_delayed_work_sync(&policy->work);
  	mutex_lock(&policy->lock);
  	tetris_policy_inhibit(policy);
-@@ -264,6 +354,15 @@ static int tetris_policy_probe(struct platform_device *pdev)
+@@ -264,12 +354,21 @@
  		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
  				     "charger is not registered\n");
  
@@ -328,14 +323,15 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  	ret = power_supply_get_battery_info(policy->gauge, &info);
  	if (ret)
  		return dev_err_probe(&pdev->dev, ret,
-@@ -271,5 +370,5 @@ static int tetris_policy_probe(struct platform_device *pdev)
+ 				     "failed to read battery information\n");
  
 -	if (info->constant_charge_current_max_ua != TETRIS_POLICY_ICHG_UA ||
 +	if (info->constant_charge_current_max_ua != TETRIS_POLICY_BATTERY_MAX_UA ||
  	    info->constant_charge_voltage_max_uv != 4490000) {
  		ret = -EINVAL;
  		dev_err(&pdev->dev, "unsafe battery limits: ICHG=%d CV=%d\n",
-@@ -286,10 +385,17 @@ static int tetris_policy_probe(struct platform_device *pdev)
+@@ -285,12 +384,19 @@
+ 
  	mutex_init(&policy->lock);
  	INIT_DELAYED_WORK(&policy->work, tetris_policy_work);
 +	policy->source_nb.notifier_call = tetris_policy_source_notifier;
@@ -345,13 +341,12 @@ diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/pow
  	if (ret)
  		return dev_err_probe(&pdev->dev, ret,
  				     "failed to inhibit charging at probe\n");
- 
++
 +	ret = power_supply_reg_notifier(&policy->source_nb);
 +	if (ret)
 +		return dev_err_probe(&pdev->dev, ret,
 +				     "failed to register source notifier\n");
 +	policy->notifier_registered = true;
-+
+ 
  	ret = devm_add_action_or_reset(&pdev->dev, tetris_policy_stop, policy);
--- 
-2.51.0
+ 	if (ret)

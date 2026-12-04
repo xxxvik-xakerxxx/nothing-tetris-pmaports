@@ -7,15 +7,16 @@ VBUCK1 supplies camera VMM, VBUCK2 GPU and VBUCK4 VCORE. Preserve existing
 boards' defaults and allow explicit phase topology without changing PMIC
 coupling or touching registers during mask setup. No device is enabled
 here.
+---
 
 diff --git a/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml b/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
-index fa6743b..277f764 100644
 --- a/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
 +++ b/Documentation/devicetree/bindings/regulator/mt6315-regulator.yaml
-@@ -25,6 +25,15 @@ properties:
-   reg:
-     maxItems: 1
- 
+@@ -33,6 +33,15 @@
+     description: Supply for regulator vbuck3
+   pvdd4-supply:
+     description: Supply for regulator vbuck4
++
 +  mediatek,buck1-mode-mask:
 +    $ref: /schemas/types.yaml#/definitions/uint32
 +    enum: [1, 3, 5, 7, 9, 11, 13, 15]
@@ -24,15 +25,13 @@ index fa6743b..277f764 100644
 +      Bit zero must be set. Describe the board's existing phase configuration;
 +      this property does not configure phase coupling. If absent, retain the
 +      historical SPMI USID mapping (6 selects 11, 3 and 7 select 3, others 1).
-+
+ 
    regulators:
      type: object
-     description: List of regulators and its properties
 diff --git a/drivers/regulator/mt6315-regulator.c b/drivers/regulator/mt6315-regulator.c
-index 2608a66..13c8b12 100644
 --- a/drivers/regulator/mt6315-regulator.c
 +++ b/drivers/regulator/mt6315-regulator.c
-@@ -212,6 +212,43 @@ static const struct of_device_id mt6315_of_match[] = {
+@@ -235,6 +235,43 @@
  };
  MODULE_DEVICE_TABLE(of, mt6315_of_match);
  
@@ -76,7 +75,7 @@ index 2608a66..13c8b12 100644
  static int mt6315_regulator_probe(struct spmi_device *pdev)
  {
  	struct device *dev = &pdev->dev;
-@@ -220,7 +257,7 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+@@ -243,7 +280,7 @@
  	struct mt_regulator_init_data *init_data;
  	struct regulator_config config = {};
  	struct regulator_dev *rdev;
@@ -85,7 +84,7 @@ index 2608a66..13c8b12 100644
  
  	regmap = devm_regmap_init_spmi_ext(pdev, &mt6315_regmap_config);
  	if (IS_ERR(regmap))
-@@ -234,21 +271,9 @@ static int mt6315_regulator_probe(struct spmi_device *pdev)
+@@ -257,21 +294,9 @@
  	if (!init_data)
  		return -ENOMEM;
  

@@ -5,7 +5,209 @@ No board DT activation. Keep identity-only probing as a separate driver.
 Tables are mechanically copied from the pinned Nothing 4.1 driver.
 Controls use short exposure only; calibration and receiver ownership
 remain separate runtime gates. Build native tests and module in CI only.
+---
 
+diff --git a/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
+@@ -0,0 +1,79 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/nothing,tetris-imx882-stream.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Nothing Tetris IMX882 C-PHY streaming candidate
++
++maintainers:
++  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
++
++description: |
++  Explicit main-module streaming candidate, not an identity probe or an
++  automatic board activation. Board integration must establish module
++  supplier, reset polarity, owned power and an MT6878 capture receiver.
++  Normal binned modes emit RAW10 and PDAF on virtual channel zero.
++
++properties:
++  compatible:
++    const: nothing,tetris-imx882-stream
++  reg:
++    maxItems: 1
++  clocks:
++    maxItems: 1
++  clock-names:
++    const: xclk
++  clock-frequency:
++    const: 24000000
++  afvdd-supply:
++    description: Autofocus supply, 2.8 V
++  avdd-supply:
++    description: Analog supply, 2.8 V
++  dvdd-supply:
++    description: Digital core supply, 1.2 V
++  dovdd-supply:
++    description: Digital I/O supply, 1.8 V
++  reset-gpios:
++    description: Active-low reset, logical assertion holds the sensor in reset
++    maxItems: 1
++  pinctrl-names:
++    items:
++      - const: mclk-off
++      - const: mclk-4ma
++  port:
++    $ref: /schemas/graph.yaml#/$defs/port-base
++    unevaluatedProperties: false
++    properties:
++      endpoint:
++        $ref: /schemas/media/video-interfaces.yaml#
++        unevaluatedProperties: false
++        properties:
++          bus-type:
++            const: 1
++          data-lanes:
++            items:
++              - const: 0
++              - const: 1
++              - const: 2
++        required:
++          - bus-type
++          - data-lanes
++          - remote-endpoint
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - clock-names
++  - clock-frequency
++  - afvdd-supply
++  - avdd-supply
++  - dvdd-supply
++  - dovdd-supply
++  - reset-gpios
++  - pinctrl-names
++  - port
++
++additionalProperties: false
++...
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -854,6 +854,17 @@
+ 	  its physical ID, never initializes or streams it, and is intended for
+ 	  explicitly selected bring-up device trees only.
+ 
++config VIDEO_IMX882_TETRIS
++	tristate "Nothing Tetris IMX882 V4L2 streaming candidate"
++	depends on I2C && OF && GPIOLIB && COMMON_CLK && REGULATOR && PINCTRL
++	depends on VIDEO_DEV && MEDIA_CONTROLLER
++	select V4L2_FWNODE
++	help
++	  Unenabled C-PHY sensor candidate. Requires explicit board power
++	  ownership and a compatible receiver. Does not enable any DT nodes.
++	  Supports binned 30 fps modes and standard exposure/gain controls.
++	  Per-unit calibration and receiver DMA bring-up are separate tasks.
++
+ source "drivers/media/i2c/ccs/Kconfig"
+ source "drivers/media/i2c/et8ek8/Kconfig"
+ 
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -127,6 +127,7 @@
+ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+ obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
+ obj-$(CONFIG_VIDEO_IMX882_IDENTITY) += imx882-identity.o
++obj-$(CONFIG_VIDEO_IMX882_TETRIS) += imx882-tetris-stream.o
+ obj-$(CONFIG_VIDEO_PD9302A) += pd9302a.o
+ obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
+diff --git a/drivers/media/i2c/imx882-stream-core.h b/drivers/media/i2c/imx882-stream-core.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/i2c/imx882-stream-core.h
+@@ -0,0 +1,80 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef IMX882_STREAM_CORE_H
++#define IMX882_STREAM_CORE_H
++
++#ifdef __KERNEL__
++#include <linux/errno.h>
++#else
++#include <errno.h>
++#endif
++
++/* Matching Nothing 4.1: e96f60dc081ae3525ef43d4bcf0ee5ee97e53835.
++ * The caller owns power, bus serialization and stream lifecycle.
++ */
++struct imx882_reg {
++	unsigned short address;
++	unsigned char value;
++};
++
++struct imx882_bus {
++	int (*write)(void *context, unsigned short address, unsigned char value);
++	void *context;
++};
++
++static inline int imx882_write_table(const struct imx882_bus *bus,
++				   const struct imx882_reg *table,
++				   unsigned int count)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < count; i++) {
++		ret = bus->write(bus->context, table[i].address, table[i].value);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static inline int imx882_write_word(const struct imx882_bus *bus,
++				  unsigned short address, unsigned short value)
++{
++	int ret = bus->write(bus->context, address, value >> 8);
++
++	if (ret)
++		return ret;
++	return bus->write(bus->context, address + 1, value & 0xff);
++}
++
++/* Short exposure only: no undocumented long-exposure state transitions.
++ * Always attempt to release group hold, including an ambiguous hold write.
++ */
++static inline int imx882_write_controls(const struct imx882_bus *bus,
++				       unsigned int frame_length,
++				       unsigned int exposure,
++				       unsigned int gain)
++{
++	unsigned int reg_gain;
++	int ret, release;
++
++	if (frame_length < 3900 || frame_length > 65535 ||
++	    exposure < 6 || exposure > frame_length - 64 ||
++	    gain < 1463 || gain > 65536)
++		return -EINVAL;
++
++	reg_gain = 16384 - (16384 * 1024) / gain;
++	ret = bus->write(bus->context, 0x0104, 1);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0340, frame_length);
++	/* Do not let auto-extension violate the exposed VBLANK contract. */
++	if (!ret)
++		ret = bus->write(bus->context, 0x0350, 0);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0202, exposure);
++	if (!ret)
++		ret = imx882_write_word(bus, 0x0204, reg_gain);
++	release = bus->write(bus->context, 0x0104, 0);
++	return ret ? ret : release;
++}
++
++#endif
 diff --git a/drivers/media/i2c/imx882-tetris-stream.c b/drivers/media/i2c/imx882-tetris-stream.c
 new file mode 100644
 --- /dev/null
@@ -1861,198 +2063,3 @@ new file mode 100644
 +	{ 4000, 3000, imx882_preview_regs, ARRAY_SIZE(imx882_preview_regs) },
 +	{ 4096, 2304, imx882_video_regs, ARRAY_SIZE(imx882_video_regs) },
 +};
-diff --git a/drivers/media/i2c/imx882-stream-core.h b/drivers/media/i2c/imx882-stream-core.h
-new file mode 100644
---- /dev/null
-+++ b/drivers/media/i2c/imx882-stream-core.h
-@@ -0,0 +1,80 @@
-+/* SPDX-License-Identifier: GPL-2.0-only */
-+#ifndef IMX882_STREAM_CORE_H
-+#define IMX882_STREAM_CORE_H
-+
-+#ifdef __KERNEL__
-+#include <linux/errno.h>
-+#else
-+#include <errno.h>
-+#endif
-+
-+/* Matching Nothing 4.1: e96f60dc081ae3525ef43d4bcf0ee5ee97e53835.
-+ * The caller owns power, bus serialization and stream lifecycle.
-+ */
-+struct imx882_reg {
-+	unsigned short address;
-+	unsigned char value;
-+};
-+
-+struct imx882_bus {
-+	int (*write)(void *context, unsigned short address, unsigned char value);
-+	void *context;
-+};
-+
-+static inline int imx882_write_table(const struct imx882_bus *bus,
-+				   const struct imx882_reg *table,
-+				   unsigned int count)
-+{
-+	unsigned int i;
-+	int ret;
-+
-+	for (i = 0; i < count; i++) {
-+		ret = bus->write(bus->context, table[i].address, table[i].value);
-+		if (ret)
-+			return ret;
-+	}
-+	return 0;
-+}
-+
-+static inline int imx882_write_word(const struct imx882_bus *bus,
-+				  unsigned short address, unsigned short value)
-+{
-+	int ret = bus->write(bus->context, address, value >> 8);
-+
-+	if (ret)
-+		return ret;
-+	return bus->write(bus->context, address + 1, value & 0xff);
-+}
-+
-+/* Short exposure only: no undocumented long-exposure state transitions.
-+ * Always attempt to release group hold, including an ambiguous hold write.
-+ */
-+static inline int imx882_write_controls(const struct imx882_bus *bus,
-+				       unsigned int frame_length,
-+				       unsigned int exposure,
-+				       unsigned int gain)
-+{
-+	unsigned int reg_gain;
-+	int ret, release;
-+
-+	if (frame_length < 3900 || frame_length > 65535 ||
-+	    exposure < 6 || exposure > frame_length - 64 ||
-+	    gain < 1463 || gain > 65536)
-+		return -EINVAL;
-+
-+	reg_gain = 16384 - (16384 * 1024) / gain;
-+	ret = bus->write(bus->context, 0x0104, 1);
-+	if (!ret)
-+		ret = imx882_write_word(bus, 0x0340, frame_length);
-+	/* Do not let auto-extension violate the exposed VBLANK contract. */
-+	if (!ret)
-+		ret = bus->write(bus->context, 0x0350, 0);
-+	if (!ret)
-+		ret = imx882_write_word(bus, 0x0202, exposure);
-+	if (!ret)
-+		ret = imx882_write_word(bus, 0x0204, reg_gain);
-+	release = bus->write(bus->context, 0x0104, 0);
-+	return ret ? ret : release;
-+}
-+
-+#endif
-diff --git a/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
-new file mode 100644
---- /dev/null
-+++ b/Documentation/devicetree/bindings/media/i2c/nothing,tetris-imx882-stream.yaml
-@@ -0,0 +1,79 @@
-+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-+%YAML 1.2
-+---
-+$id: http://devicetree.org/schemas/media/i2c/nothing,tetris-imx882-stream.yaml#
-+$schema: http://devicetree.org/meta-schemas/core.yaml#
-+
-+title: Nothing Tetris IMX882 C-PHY streaming candidate
-+
-+maintainers:
-+  - xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
-+
-+description: |
-+  Explicit main-module streaming candidate, not an identity probe or an
-+  automatic board activation. Board integration must establish module
-+  supplier, reset polarity, owned power and an MT6878 capture receiver.
-+  Normal binned modes emit RAW10 and PDAF on virtual channel zero.
-+
-+properties:
-+  compatible:
-+    const: nothing,tetris-imx882-stream
-+  reg:
-+    maxItems: 1
-+  clocks:
-+    maxItems: 1
-+  clock-names:
-+    const: xclk
-+  clock-frequency:
-+    const: 24000000
-+  afvdd-supply:
-+    description: Autofocus supply, 2.8 V
-+  avdd-supply:
-+    description: Analog supply, 2.8 V
-+  dvdd-supply:
-+    description: Digital core supply, 1.2 V
-+  dovdd-supply:
-+    description: Digital I/O supply, 1.8 V
-+  reset-gpios:
-+    description: Active-low reset, logical assertion holds the sensor in reset
-+    maxItems: 1
-+  pinctrl-names:
-+    items:
-+      - const: mclk-off
-+      - const: mclk-4ma
-+  port:
-+    $ref: /schemas/graph.yaml#/$defs/port-base
-+    unevaluatedProperties: false
-+    properties:
-+      endpoint:
-+        $ref: /schemas/media/video-interfaces.yaml#
-+        unevaluatedProperties: false
-+        properties:
-+          bus-type:
-+            const: 1
-+          data-lanes:
-+            items:
-+              - const: 0
-+              - const: 1
-+              - const: 2
-+        required:
-+          - bus-type
-+          - data-lanes
-+          - remote-endpoint
-+
-+required:
-+  - compatible
-+  - reg
-+  - clocks
-+  - clock-names
-+  - clock-frequency
-+  - afvdd-supply
-+  - avdd-supply
-+  - dvdd-supply
-+  - dovdd-supply
-+  - reset-gpios
-+  - pinctrl-names
-+  - port
-+
-+additionalProperties: false
-+...
-diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
---- a/drivers/media/i2c/Kconfig
-+++ b/drivers/media/i2c/Kconfig
-@@ -786,3 +786,14 @@
- 	  explicitly selected bring-up device trees only.
- 
-+config VIDEO_IMX882_TETRIS
-+	tristate "Nothing Tetris IMX882 V4L2 streaming candidate"
-+	depends on I2C && OF && GPIOLIB && COMMON_CLK && REGULATOR && PINCTRL
-+	depends on VIDEO_DEV && MEDIA_CONTROLLER
-+	select V4L2_FWNODE
-+	help
-+	  Unenabled C-PHY sensor candidate. Requires explicit board power
-+	  ownership and a compatible receiver. Does not enable any DT nodes.
-+	  Supports binned 30 fps modes and standard exposure/gain controls.
-+	  Per-unit calibration and receiver DMA bring-up are separate tasks.
-+
- source "drivers/media/i2c/ccs/Kconfig"
-diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
---- a/drivers/media/i2c/Makefile
-+++ b/drivers/media/i2c/Makefile
-@@ -126,3 +126,4 @@
- obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
- obj-$(CONFIG_VIDEO_IMX882_IDENTITY) += imx882-identity.o
-+obj-$(CONFIG_VIDEO_IMX882_TETRIS) += imx882-tetris-stream.o
- obj-$(CONFIG_VIDEO_PD9302A) += pd9302a.o

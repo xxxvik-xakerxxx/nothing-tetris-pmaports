@@ -9,16 +9,20 @@ enable NEMICFG as a device, or activate the independent GPU experiment.
 Compare the two compiled DTBs before selecting the diagnostic artifact. A
 complete baseline with disabled nodes makes phandle identity stable across
 the single observer-status delta. Depends on modem preflight patch 0115.
+---
 
 diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
 --- a/arch/arm64/boot/dts/mediatek/Makefile
 +++ b/arch/arm64/boot/dts/mediatek/Makefile
-@@ -9,3 +9,5 @@
+@@ -7,6 +7,8 @@
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6797-evb.dtb
  dtb-$(CONFIG_ARCH_MEDIATEK) += mt6797-x20-dev.dtb
  dtb-$(CONFIG_ARCH_MEDIATEK) += mt6878-nothing-tetris.dtb
 +dtb-$(CONFIG_ARCH_MEDIATEK) += mt6878-nothing-tetris-modem-preflight-off.dtb
 +dtb-$(CONFIG_ARCH_MEDIATEK) += mt6878-nothing-tetris-modem-preflight.dtb
  dtb-$(CONFIG_ARCH_MEDIATEK) += mt6878-nothing-tetris-native.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6878-nothing-tetris-vgpu-observe.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7622-rfb1.dtb
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris-modem-preflight-off.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris-modem-preflight-off.dts
 new file mode 100644
 --- /dev/null

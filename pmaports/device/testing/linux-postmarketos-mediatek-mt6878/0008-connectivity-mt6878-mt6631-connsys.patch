@@ -1,11 +1,14 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6363.dtsi b/arch/arm64/boot/dts/mediatek/mt6363.dtsi
 --- a/arch/arm64/boot/dts/mediatek/mt6363.dtsi
 +++ b/arch/arm64/boot/dts/mediatek/mt6363.dtsi
-@@ -9,6 +9,22 @@
- 	interrupt-controller;
- 	#interrupt-cells = <2>;
+@@ -11,6 +11,22 @@
  
+ 	mt6363-consys {
+ 		compatible = "mediatek,mt6363-consys";
++	};
++
 +	regulators {
-+		compatible = "mediatek,mt6363-regulator";
++		compatible = "mediatek,mt6363-tetris-regulator";
 +
 +		mt6363_vcn13: vcn13 {
 +			regulator-name = "mt6363-vcn13";
@@ -18,53 +21,56 @@
 +			regulator-min-microvolt = <600000>;
 +			regulator-max-microvolt = <2100000>;
 +		};
-+	};
-+
- 	mt6363_keys: keys {
- 		compatible = "mediatek,mt6363-keys";
+ 	};
  
+ 	mt6363_keys: keys {
+diff --git a/drivers/mfd/mt6363-spmi.c b/drivers/mfd/mt6363-spmi.c
 --- a/drivers/mfd/mt6363-spmi.c
 +++ b/drivers/mfd/mt6363-spmi.c
-@@ -50,6 +50,10 @@
- 		.resources = mt6363_key_resources,
- 		.num_resources = ARRAY_SIZE(mt6363_key_resources),
+@@ -54,6 +54,10 @@
+ 		.name = "mt6363-consys",
+ 		.of_compatible = "mediatek,mt6363-consys",
  	},
 +	{
-+		.name = "mt6363-regulator",
-+		.of_compatible = "mediatek,mt6363-regulator",
++		.name = "mt6363-tetris-regulator",
++		.of_compatible = "mediatek,mt6363-tetris-regulator",
 +	},
  };
  
  static void mt6363_irq_enable(struct irq_data *data)
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
 --- a/drivers/regulator/Kconfig
 +++ b/drivers/regulator/Kconfig
-@@ -944,6 +944,14 @@
- 	  2-channel buck with Thermal Shutdown and Overload Protection
- 	  6-channel High PSRR and Low Dropout LDO.
- 
-+config REGULATOR_MT6363
+@@ -983,6 +983,14 @@
+ 	  MT6363 SPMI PMIC.
+ 	  This driver supports the control of different power rails of device
+ 	  through regulator interface.
++
++config REGULATOR_MT6363_TETRIS
 +	tristate "MediaTek MT6363 connectivity regulators"
 +	depends on MFD_MT6363
 +	help
 +	  Enable the VCN13 and VRFIO18 LDOs used by the MT6878
 +	  connectivity subsystem. Consumers remain disabled until their
 +	  device-tree nodes explicitly reference these supplies.
-+
+ 
  config REGULATOR_MT6369
  	tristate "MediaTek MT6369 PMIC regulators"
- 	depends on MFD_MT6369
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
 --- a/drivers/regulator/Makefile
 +++ b/drivers/regulator/Makefile
-@@ -112,6 +112,7 @@
- obj-$(CONFIG_REGULATOR_MT6358)	+= mt6358-regulator.o
+@@ -116,6 +116,7 @@
  obj-$(CONFIG_REGULATOR_MT6359)	+= mt6359-regulator.o
  obj-$(CONFIG_REGULATOR_MT6360) += mt6360-regulator.o
-+obj-$(CONFIG_REGULATOR_MT6363) += mt6363-regulator.o
+ obj-$(CONFIG_REGULATOR_MT6363) += mt6363-regulator.o
++obj-$(CONFIG_REGULATOR_MT6363_TETRIS) += mt6363-tetris-regulator.o
  obj-$(CONFIG_REGULATOR_MT6369) += mt6369-regulator.o
  obj-$(CONFIG_REGULATOR_MT6370) += mt6370-regulator.o
  obj-$(CONFIG_REGULATOR_MT6380)	+= mt6380-regulator.o
+diff --git a/drivers/regulator/mt6363-tetris-regulator.c b/drivers/regulator/mt6363-tetris-regulator.c
+new file mode 100644
 --- /dev/null
-+++ b/drivers/regulator/mt6363-regulator.c
++++ b/drivers/regulator/mt6363-tetris-regulator.c
 @@ -0,0 +1,107 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
@@ -157,7 +163,7 @@
 +}
 +
 +static const struct of_device_id mt6363_regulator_of_match[] = {
-+	{ .compatible = "mediatek,mt6363-regulator" },
++	{ .compatible = "mediatek,mt6363-tetris-regulator" },
 +	{ }
 +};
 +MODULE_DEVICE_TABLE(of, mt6363_regulator_of_match);
@@ -165,7 +171,7 @@
 +static struct platform_driver mt6363_regulator_driver = {
 +	.probe = mt6363_regulator_probe,
 +	.driver = {
-+		.name = "mt6363-regulator",
++		.name = "mt6363-tetris-regulator",
 +		.of_match_table = mt6363_regulator_of_match,
 +	},
 +};
@@ -173,27 +179,13 @@
 +
 +MODULE_DESCRIPTION("MediaTek MT6363 connectivity regulator driver");
 +MODULE_LICENSE("GPL");
---- a/include/linux/mfd/mt6363/registers.h
-+++ b/include/linux/mfd/mt6363/registers.h
-@@ -8,4 +8,9 @@
- #define MT6363_PSC_TOP_INT_CON0			0x090f
- #define MT6363_PSC_TOP_INT_STATUS0		0x091b
- 
-+#define MT6363_VCN13_VSEL			0x1b3f
-+#define MT6363_VRFIO18_ENABLE			0x1bcd
-+#define MT6363_VCN13_ENABLE			0x1d07
-+#define MT6363_VRFIO18_VSEL			0x1f2c
-+
- #endif
-
+diff --git a/drivers/soc/mediatek/Kconfig b/drivers/soc/mediatek/Kconfig
 --- a/drivers/soc/mediatek/Kconfig
 +++ b/drivers/soc/mediatek/Kconfig
-@@ -83,6 +83,17 @@ config MTK_SVS
- 	  which has several controllers(banks) for calculating suitable
- 	  voltage to different power domains(CPU/GPU/CCI) according to
+@@ -79,6 +79,17 @@
  	  chip process corner, temperatures and other factors. Then DVFS
  	  driver could apply SVS bank voltage to PMIC/Buck.
-+
+ 
 +config MTK_MT6878_CONSYS
 +	tristate "MediaTek MT6878 connectivity bring-up driver"
 +	depends on ARCH_MEDIATEK || COMPILE_TEST
@@ -204,16 +196,20 @@
 +	  and exposes a manual sysfs power switch for hardware validation.
 +	  Wi-Fi, Bluetooth and GNSS client drivers still need separate WMT
 +	  and protocol driver support.
- 
++
  config MTK_SOCINFO
  	tristate "MediaTek SoC Information"
+ 	default y
+diff --git a/drivers/soc/mediatek/Makefile b/drivers/soc/mediatek/Makefile
 --- a/drivers/soc/mediatek/Makefile
 +++ b/drivers/soc/mediatek/Makefile
-@@ -9,3 +9,4 @@ obj-$(CONFIG_MTK_MMSYS) += mtk-mmsys.o
+@@ -9,3 +9,4 @@
  obj-$(CONFIG_MTK_MMSYS) += mtk-mutex.o
  obj-$(CONFIG_MTK_SVS) += mtk-svs.o
  obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
 +obj-$(CONFIG_MTK_MT6878_CONSYS) += mtk-mt6878-consys.o
+diff --git a/drivers/soc/mediatek/mtk-mt6878-consys.c b/drivers/soc/mediatek/mtk-mt6878-consys.c
+new file mode 100644
 --- /dev/null
 +++ b/drivers/soc/mediatek/mtk-mt6878-consys.c
 @@ -0,0 +1,469 @@
@@ -686,3 +682,16 @@
 +
 +MODULE_DESCRIPTION("MediaTek MT6878 connectivity subsystem bring-up driver");
 +MODULE_LICENSE("GPL");
+diff --git a/include/linux/mfd/mt6363/registers.h b/include/linux/mfd/mt6363/registers.h
+--- a/include/linux/mfd/mt6363/registers.h
++++ b/include/linux/mfd/mt6363/registers.h
+@@ -8,4 +8,9 @@
+ #define MT6363_PSC_TOP_INT_CON0			0x090f
+ #define MT6363_PSC_TOP_INT_STATUS0		0x091b
+ 
++#define MT6363_VCN13_VSEL			0x1b3f
++#define MT6363_VRFIO18_ENABLE			0x1bcd
++#define MT6363_VCN13_ENABLE			0x1d07
++#define MT6363_VRFIO18_VSEL			0x1f2c
++
+ #endif

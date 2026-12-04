@@ -1,62 +1,7 @@
---- a/drivers/mmc/host/mtk-sd.c
-+++ b/drivers/mmc/host/mtk-sd.c
-@@ -691,6 +691,24 @@
- 	.support_new_rx = true,
- };
- 
-+static const struct mtk_mmc_compatible mt6878_compat = {
-+	.clk_div_bits = 12,
-+	.recheck_sdio_irq = false,
-+	.hs400_tune = false,
-+	.needs_top_base = true,
-+	.pad_tune_reg = MSDC_PAD_TUNE0,
-+	.async_fifo = true,
-+	.data_tune = true,
-+	.busy_check = true,
-+	.stop_clk_fix = true,
-+	.stop_dly_sel = 3,
-+	.pop_en_cnt = 8,
-+	.enhance_rx = true,
-+	.support_64g = true,
-+	.support_new_tx = true,
-+	.support_new_rx = true,
-+};
-+
- static const struct of_device_id msdc_of_ids[] = {
- 	{ .compatible = "mediatek,mt2701-mmc", .data = &mt2701_compat},
- 	{ .compatible = "mediatek,mt2712-mmc", .data = &mt2712_compat},
-@@ -704,6 +722,7 @@
- 	{ .compatible = "mediatek,mt8173-mmc", .data = &mt8173_compat},
- 	{ .compatible = "mediatek,mt8183-mmc", .data = &mt8183_compat},
- 	{ .compatible = "mediatek,mt8196-mmc", .data = &mt8196_compat},
-+	{ .compatible = "mediatek,mt6878-mmc", .data = &mt6878_compat},
- 	{ .compatible = "mediatek,mt8516-mmc", .data = &mt8516_compat},
- 
- 	{}
---- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-+++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-@@ -472,6 +472,18 @@
- 					      "aud_intbus_ck_peri";
- 				status = "disabled";
- 			};
-+		};
-+
-+		mmc1: mmc@11240000 {
-+			compatible = "mediatek,mt6878-mmc";
-+			reg = <0x11240000 0x1000>,
-+			      <0x11d80000 0x1000>;
-+			interrupts = <GIC_SPI 388 IRQ_TYPE_LEVEL_HIGH 0>;
-+			clocks = <&topckgen CLK_TOP_MSDC30_1_SEL>,
-+				 <&pericfg_ao CLK_PERAOP_MSDC1_H>,
-+				 <&pericfg_ao CLK_PERAOP_MSDC1>;
-+			clock-names = "source", "hclk", "source_cg";
-+			status = "disabled";
- 		};
- 
- 		ssusb: usb0@11201000 {
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-@@ -6,6 +6,7 @@
+@@ -7,6 +7,7 @@
  #include "mt6878.dtsi"
  #include <dt-bindings/gpio/gpio.h>
  #include <dt-bindings/input/input.h>
@@ -64,7 +9,7 @@
  #include <dt-bindings/usb/pd.h>
  
  / {
-@@ -342,6 +343,26 @@
+@@ -409,6 +410,26 @@
  	};
  };
  
@@ -89,9 +34,9 @@
 +};
 +
  &pio {
- 	key_gpio_default: key-default {
- 		pins-cmd1-dat {
-@@ -351,6 +372,44 @@
+ 	aud_clk_mosi_off: aud-clk-mosi-off {
+ 		pins {
+@@ -620,6 +641,44 @@
  		};
  	};
  
@@ -136,3 +81,61 @@
  	rt1711h_int_default: rt1711h-int-default {
  		pins-int {
  			pinmux = <PINMUX_GPIO41__FUNC_GPIO41>;
+diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
+@@ -482,6 +482,18 @@
+ 			};
+ 		};
+ 
++		mmc1: mmc@11240000 {
++			compatible = "mediatek,mt6878-mmc";
++			reg = <0x11240000 0x1000>,
++			      <0x11d80000 0x1000>;
++			interrupts = <GIC_SPI 388 IRQ_TYPE_LEVEL_HIGH 0>;
++			clocks = <&topckgen CLK_TOP_MSDC30_1_SEL>,
++				 <&pericfg_ao CLK_PERAOP_MSDC1_H>,
++				 <&pericfg_ao CLK_PERAOP_MSDC1>;
++			clock-names = "source", "hclk", "source_cg";
++			status = "disabled";
++		};
++
+ 		audio_sram: sram@11059000 {
+ 			compatible = "mediatek,audio_sram";
+ 			reg = <0x11059000 0xf900>;
+diff --git a/drivers/mmc/host/mtk-sd.c b/drivers/mmc/host/mtk-sd.c
+--- a/drivers/mmc/host/mtk-sd.c
++++ b/drivers/mmc/host/mtk-sd.c
+@@ -712,6 +712,24 @@
+ 	.support_new_rx = true,
+ };
+ 
++static const struct mtk_mmc_compatible mt6878_compat = {
++	.clk_div_bits = 12,
++	.recheck_sdio_irq = false,
++	.hs400_tune = false,
++	.needs_top_base = true,
++	.pad_tune_reg = MSDC_PAD_TUNE0,
++	.async_fifo = true,
++	.data_tune = true,
++	.busy_check = true,
++	.stop_clk_fix = true,
++	.stop_dly_sel = 3,
++	.pop_en_cnt = 8,
++	.enhance_rx = true,
++	.support_64g = true,
++	.support_new_tx = true,
++	.support_new_rx = true,
++};
++
+ static const struct of_device_id msdc_of_ids[] = {
+ 	{ .compatible = "mediatek,mt2701-mmc", .data = &mt2701_compat},
+ 	{ .compatible = "mediatek,mt2712-mmc", .data = &mt2712_compat},
+@@ -726,6 +744,7 @@
+ 	{ .compatible = "mediatek,mt8183-mmc", .data = &mt8183_compat},
+ 	{ .compatible = "mediatek,mt8189-mmc", .data = &mt8189_compat},
+ 	{ .compatible = "mediatek,mt8196-mmc", .data = &mt8196_compat},
++	{ .compatible = "mediatek,mt6878-mmc", .data = &mt6878_compat},
+ 	{ .compatible = "mediatek,mt8516-mmc", .data = &mt8516_compat},
+ 
+ 	{}

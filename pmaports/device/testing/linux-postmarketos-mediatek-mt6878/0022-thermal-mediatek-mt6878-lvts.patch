@@ -9,9 +9,9 @@ Keep thermal protection IRQs and hardware trips disabled. The vendor kernel carr
 
 Signed-off-by: xxxvik-xakerxxx <19531907+xxxvik-xakerxxx@users.noreply.github.com>
 ---
+
 diff --git a/Documentation/devicetree/bindings/nvmem/mediatek,mt6878-devinfo.yaml b/Documentation/devicetree/bindings/nvmem/mediatek,mt6878-devinfo.yaml
 new file mode 100644
-index 0000000..bd62382
 --- /dev/null
 +++ b/Documentation/devicetree/bindings/nvmem/mediatek,mt6878-devinfo.yaml
 @@ -0,0 +1,48 @@
@@ -64,20 +64,19 @@ index 0000000..bd62382
 +      };
 +    };
 diff --git a/Documentation/devicetree/bindings/thermal/mediatek,lvts-thermal.yaml b/Documentation/devicetree/bindings/thermal/mediatek,lvts-thermal.yaml
-index 0259cd3..59e2cdc 100644
 --- a/Documentation/devicetree/bindings/thermal/mediatek,lvts-thermal.yaml
 +++ b/Documentation/devicetree/bindings/thermal/mediatek,lvts-thermal.yaml
-@@ -18,6 +18,9 @@ description: |
+@@ -18,6 +18,9 @@
  properties:
    compatible:
      enum:
 +      - mediatek,mt6878-lvts-ap
 +      - mediatek,mt6878-lvts-gpu
 +      - mediatek,mt6878-lvts-mcu
+       - mediatek,mt7987-lvts-ap
        - mediatek,mt7988-lvts-ap
        - mediatek,mt8186-lvts
-       - mediatek,mt8188-lvts-ap
-@@ -45,12 +48,16 @@ properties:
+@@ -48,18 +51,47 @@
      items:
        - description: Calibration eFuse data 1 for LVTS
        - description: Calibration eFuse data 2 for LVTS
@@ -94,10 +93,10 @@ index 0259cd3..59e2cdc 100644
  
    "#thermal-sensor-cells":
      const: 1
-@@ -58,6 +65,31 @@ properties:
+ 
  allOf:
    - $ref: thermal-sensor.yaml#
- 
++
 +  - if:
 +      properties:
 +        compatible:
@@ -122,11 +121,10 @@ index 0259cd3..59e2cdc 100644
 +        - interrupts
 +        - clocks
 +        - resets
-+
+ 
    - if:
        properties:
-         compatible:
-@@ -94,9 +126,6 @@ allOf:
+@@ -97,9 +129,6 @@
  required:
    - compatible
    - reg
@@ -137,7 +135,6 @@ index 0259cd3..59e2cdc 100644
    - nvmem-cell-names
  
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878.dtsi b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
-index 9a54f55..f31b715 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 +++ b/arch/arm64/boot/dts/mediatek/mt6878.dtsi
 @@ -11,6 +11,7 @@
@@ -148,10 +145,12 @@ index 9a54f55..f31b715 100644
  #include "mt6878-pinfunc.h"
  
  / {
-@@ -359,6 +360,36 @@
+@@ -357,6 +358,36 @@
+ 		hwv: syscon@10320000 {
+ 			compatible = "mediatek,mt6878-hwv", "syscon";
  			reg = <0x10320000 0x2000>;
- 		};
- 
++		};
++
 +		lvts_ap: thermal-sensor@10315000 {
 +			compatible = "mediatek,mt6878-lvts-ap";
 +			reg = <0x10315000 0x1000>;
@@ -180,11 +179,9 @@ index 9a54f55..f31b715 100644
 +			nvmem-cell-names = "lvts-calib-data-1", "lvts-calib-data-2",
 +					   "lvts-calib-data-3", "lvts-calib-data-4";
 +			#thermal-sensor-cells = <1>;
-+		};
-+
+ 		};
+ 
  		uart0: serial@11001000 {
- 			compatible = "mediatek,mt6577-uart";
- 			reg = <0x11001000 0x1000>;
 @@ -899,6 +930,33 @@
  			};
  		};
@@ -373,13 +370,13 @@ index 9a54f55..f31b715 100644
  		compatible = "arm,armv8-timer";
  		interrupt-parent = <&gic>;
 diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
-index e0d88d3..42f50be 100644
 --- a/drivers/nvmem/Kconfig
 +++ b/drivers/nvmem/Kconfig
-@@ -227,6 +227,16 @@ config NVMEM_MTK_EFUSE
+@@ -226,6 +226,16 @@
+ 
  	  This driver can also be built as a module. If so, the module
  	  will be called efuse-mtk.
- 
++
 +config NVMEM_MTK_MT6878_DEVINFO
 +	tristate "MediaTek MT6878 device information support"
 +	depends on ARCH_MEDIATEK || COMPILE_TEST
@@ -389,15 +386,13 @@ index e0d88d3..42f50be 100644
 +
 +	  This driver can also be built as a module. If so, the module will
 +	  be called mtk-mt6878-devinfo.
-+
+ 
  config NVMEM_MXS_OCOTP
  	tristate "Freescale MXS On-Chip OTP Memory Support"
- 	depends on ARCH_MXS || COMPILE_TEST
 diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
-index 70a4464..3ff668b 100644
 --- a/drivers/nvmem/Makefile
 +++ b/drivers/nvmem/Makefile
-@@ -48,6 +48,7 @@ obj-$(CONFIG_NVMEM_MICROCHIP_OTPC)	+= nvmem-microchip-otpc.o
+@@ -48,6 +48,7 @@
  nvmem-microchip-otpc-y			:= microchip-otpc.o
  obj-$(CONFIG_NVMEM_MTK_EFUSE)		+= nvmem_mtk-efuse.o
  nvmem_mtk-efuse-y			:= mtk-efuse.o
@@ -407,7 +402,6 @@ index 70a4464..3ff668b 100644
  obj-$(CONFIG_NVMEM_NINTENDO_OTP)	+= nvmem-nintendo-otp.o
 diff --git a/drivers/nvmem/mtk-mt6878-devinfo.c b/drivers/nvmem/mtk-mt6878-devinfo.c
 new file mode 100644
-index 0000000..a4df33e
 --- /dev/null
 +++ b/drivers/nvmem/mtk-mt6878-devinfo.c
 @@ -0,0 +1,135 @@
@@ -547,7 +541,6 @@ index 0000000..a4df33e
 +MODULE_DESCRIPTION("MediaTek MT6878 device information NVMEM provider");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
-index ab55b20..0e3456c 100644
 --- a/drivers/thermal/mediatek/lvts_thermal.c
 +++ b/drivers/thermal/mediatek/lvts_thermal.c
 @@ -17,6 +17,7 @@
@@ -558,25 +551,29 @@ index ab55b20..0e3456c 100644
  #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
  
  #include "../thermal_hwmon.h"
-@@ -96,12 +97,11 @@
- 
- #define LVTS_MINIMUM_THRESHOLD		20000
+@@ -108,9 +109,6 @@
+ #define LVTS_NUM_CAL_OFFSETS_MT7988	3
+ #define LVTS_NUM_CAL_OFFSETS_MT8196	2
  
 -static int golden_temp = LVTS_GOLDEN_TEMP_DEFAULT;
 -static int golden_temp_offset;
 -
+ enum lvts_msr_mode {
+ 	LVTS_MSR_IMMEDIATE_MODE,
+ 	LVTS_MSR_FILTERED_MODE,
+@@ -120,6 +118,8 @@
  struct lvts_sensor_data {
  	int dt_id;
- 	u8 cal_offsets[3];
+ 	u8 cal_offsets[LVTS_MAX_CAL_OFFSETS];
 +	u8 cal_word;
 +	u8 cal_shift;
  };
  
  struct lvts_ctrl_data {
-@@ -109,6 +109,11 @@ struct lvts_ctrl_data {
+@@ -127,6 +127,11 @@
  	u8 valid_sensor_mask;
  	int offset;
- 	int mode;
+ 	enum lvts_msr_mode mode;
 +	u16 period_unit;
 +	u16 group_interval;
 +	u16 filter_interval;
@@ -585,11 +582,23 @@ index ab55b20..0e3456c 100644
  };
  
  #define VALID_SENSOR_MAP(s0, s1, s2, s3) \
-@@ -127,13 +132,21 @@ struct lvts_data {
- 	const struct lvts_ctrl_data *lvts_ctrl;
+@@ -142,8 +147,8 @@
+ 		else
+ 
+ struct lvts_platform_ops {
+-	int (*lvts_raw_to_temp)(u32 raw_temp, int temp_factor);
+-	u32 (*lvts_temp_to_raw)(int temperature, int temp_factor);
++	int (*lvts_raw_to_temp)(u32 raw_temp, int temp_factor, int golden_temp_offset);
++	u32 (*lvts_temp_to_raw)(int temperature, int temp_factor, int golden_temp_offset);
+ };
+ 
+ struct lvts_data {
+@@ -151,15 +156,23 @@
+ 	const struct lvts_platform_ops *ops;
  	const u32 *conn_cmd;
  	const u32 *init_cmd;
 +	const u32 *post_calib_cmd;
+ 	int num_cal_offsets;
  	int num_lvts_ctrl;
  	int num_conn_cmd;
  	int num_init_cmd;
@@ -599,6 +608,7 @@ index ab55b20..0e3456c 100644
  	int gt_calib_bit_offset;
 +	int default_golden_temp;
  	unsigned int def_calibration;
+ 	u16 msr_offset;
 +	bool custom_ctrl_speed;
 +	bool mt6878_calibration;
 +	bool no_clk;
@@ -607,7 +617,7 @@ index ab55b20..0e3456c 100644
  };
  
  struct lvts_sensor {
-@@ -144,6 +157,7 @@ struct lvts_sensor {
+@@ -170,6 +183,7 @@
  	int dt_id;
  	int low_thresh;
  	int high_thresh;
@@ -615,7 +625,7 @@ index ab55b20..0e3456c 100644
  };
  
  struct lvts_ctrl {
-@@ -155,6 +169,9 @@ struct lvts_ctrl {
+@@ -181,6 +195,9 @@
  	void __iomem *base;
  	int low_thresh;
  	int high_thresh;
@@ -625,7 +635,7 @@ index ab55b20..0e3456c 100644
  };
  
  struct lvts_domain {
-@@ -165,6 +182,8 @@ struct lvts_domain {
+@@ -191,6 +208,8 @@
  	void __iomem *base;
  	size_t calib_len;
  	u8 *calib;
@@ -634,45 +644,78 @@ index ab55b20..0e3456c 100644
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *dom_dentry;
  #endif
-@@ -269,21 +288,31 @@ static inline int lvts_debugfs_init(struct device *dev,
+@@ -300,36 +319,43 @@
  
  #endif
  
--static int lvts_raw_to_temp(u32 raw_temp, int temp_factor)
-+static int lvts_raw_to_temp(struct lvts_ctrl *lvts_ctrl,
-+			    struct lvts_sensor *lvts_sensor, u32 raw_temp)
- {
-+	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
- 	int temperature;
- 
+-static int lvts_raw_to_temp(u32 raw_temp, const struct lvts_data *lvts_data)
+-{
+-	return lvts_data->ops->lvts_raw_to_temp(raw_temp & 0xFFFF, lvts_data->temp_factor);
+-}
+-
+-static u32 lvts_temp_to_raw(int temperature, const struct lvts_data *lvts_data)
+-{
+-	return lvts_data->ops->lvts_temp_to_raw(temperature, lvts_data->temp_factor);
+-}
+-
+-static int lvts_raw_to_temp_mt7988(u32 raw_temp, int temp_factor)
+-{
+-	int temperature;
+-
 -	temperature = ((s64)(raw_temp & 0xFFFF) * temp_factor) >> 14;
 -	temperature += golden_temp_offset;
-+	if (lvts_data->mt6878_calibration) {
-+		temperature = div_s64((s64)lvts_sensor->coeff_a << 14,
-+				      raw_temp);
-+		temperature += lvts_ctrl->golden_temp * 500 -
-+			       lvts_sensor->coeff_a;
-+	} else {
-+		temperature = ((s64)raw_temp * lvts_data->temp_factor) >> 14;
-+		temperature += lvts_ctrl->golden_temp_offset;
-+	}
- 
- 	return temperature;
- }
- 
--static u32 lvts_temp_to_raw(int temperature, int temp_factor)
-+static u32 lvts_temp_to_raw(struct lvts_ctrl *lvts_ctrl, int temperature)
- {
--	u32 raw_temp = ((s64)(golden_temp_offset - temperature)) << 14;
+-
+-	return temperature;
+-}
+-
+-static u32 lvts_temp_to_raw_mt7988(int temperature, int temp_factor)
++static int lvts_raw_to_temp(struct lvts_ctrl *lvts_ctrl,
++			    struct lvts_sensor *lvts_sensor, u32 raw_temp)
++{
 +	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
-+	u32 raw_temp = ((s64)(lvts_ctrl->golden_temp_offset - temperature)) << 14;
++
++	if (lvts_data->mt6878_calibration) {
++		int coeff_a = lvts_sensor->coeff_a;
++
++		return div_s64((s64)coeff_a * (1 << 14), raw_temp) +
++		       lvts_ctrl->golden_temp * 500 - coeff_a;
++	}
++
++	return lvts_data->ops->lvts_raw_to_temp(raw_temp, lvts_data->temp_factor,
++						lvts_ctrl->golden_temp_offset);
++}
++
++static u32 lvts_temp_to_raw(struct lvts_ctrl *lvts_ctrl, int temperature)
++{
++	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
++
++	return lvts_data->ops->lvts_temp_to_raw(temperature, lvts_data->temp_factor,
++						lvts_ctrl->golden_temp_offset);
++}
++
++static int lvts_raw_to_temp_mt7988(u32 raw_temp, int temp_factor, int golden_temp_offset)
++{
++	return (((s64)raw_temp * temp_factor) >> 14) + golden_temp_offset;
++}
++
++static u32 lvts_temp_to_raw_mt7988(int temperature, int temp_factor, int golden_temp_offset)
+ {
+ 	u32 raw_temp = ((s64)(golden_temp_offset - temperature)) << 14;
  
 -	raw_temp = div_s64(raw_temp, -temp_factor);
-+	raw_temp = div_s64(raw_temp, -lvts_data->temp_factor);
+-
+-	return raw_temp;
+-}
+-
+-static u32 lvts_temp_to_raw_mt8196(int temperature, int temp_factor)
++	return div_s64(raw_temp, -temp_factor);
++}
++
++static u32 lvts_temp_to_raw_mt8196(int temperature, int temp_factor, int golden_temp_offset)
+ {
+ 	u32 raw_temp;
  
- 	return raw_temp;
- }
-@@ -293,7 +322,6 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -343,7 +369,6 @@
  	struct lvts_sensor *lvts_sensor = thermal_zone_device_priv(tz);
  	struct lvts_ctrl *lvts_ctrl = container_of(lvts_sensor, struct lvts_ctrl,
  						   sensors[lvts_sensor->id]);
@@ -680,45 +723,62 @@ index ab55b20..0e3456c 100644
  	void __iomem *msr = lvts_sensor->msr;
  	u32 value;
  	int rc;
-@@ -325,8 +353,10 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -375,8 +400,10 @@
  	 */
  	if (rc)
  		return -EAGAIN;
+-
+-	*temp = lvts_raw_to_temp(value, lvts_data);
 +	if (lvts_ctrl->lvts_data->mt6878_calibration && !(value & 0xffff))
 +		return -EAGAIN;
- 
--	*temp = lvts_raw_to_temp(value & 0xFFFF, lvts_data->temp_factor);
++
 +	*temp = lvts_raw_to_temp(lvts_ctrl, lvts_sensor, value & 0xFFFF);
  
  	return 0;
  }
-@@ -393,11 +423,10 @@ static int lvts_set_trips(struct thermal_zone_device *tz, int low, int high)
+@@ -443,11 +470,10 @@
  	struct lvts_sensor *lvts_sensor = thermal_zone_device_priv(tz);
  	struct lvts_ctrl *lvts_ctrl = container_of(lvts_sensor, struct lvts_ctrl,
  						   sensors[lvts_sensor->id]);
 -	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
  	void __iomem *base = lvts_sensor->base;
 -	u32 raw_low = lvts_temp_to_raw(low != -INT_MAX ? low : LVTS_MINIMUM_THRESHOLD,
--				       lvts_data->temp_factor);
--	u32 raw_high = lvts_temp_to_raw(high, lvts_data->temp_factor);
+-				       lvts_data);
+-	u32 raw_high = lvts_temp_to_raw(high, lvts_data);
 +	u32 raw_low = lvts_temp_to_raw(lvts_ctrl,
 +				       low != -INT_MAX ? low : LVTS_MINIMUM_THRESHOLD);
 +	u32 raw_high = lvts_temp_to_raw(lvts_ctrl, high);
  	bool should_update_thresh;
  
  	lvts_sensor->low_thresh = low;
-@@ -580,6 +609,10 @@ static const struct thermal_zone_device_ops lvts_ops = {
+@@ -628,6 +654,10 @@
+ static const struct thermal_zone_device_ops lvts_ops = {
+ 	.get_temp = lvts_get_temp,
  	.set_trips = lvts_set_trips,
- };
- 
-+static const struct thermal_zone_device_ops lvts_polling_ops = {
-+	.get_temp = lvts_get_temp,
 +};
 +
++static const struct thermal_zone_device_ops lvts_polling_ops = {
++	.get_temp = lvts_get_temp,
+ };
+ 
  static int lvts_sensor_init(struct device *dev, struct lvts_ctrl *lvts_ctrl,
- 					const struct lvts_ctrl_data *lvts_ctrl_data)
+@@ -831,14 +861,10 @@
+ static int lvts_calibration_init(struct device *dev, struct lvts_ctrl *lvts_ctrl,
+ 					const struct lvts_ctrl_data *lvts_ctrl_data,
+ 					u8 *efuse_calibration,
+-					size_t calib_len)
++					size_t calib_len, u8 gt)
  {
-@@ -742,6 +775,40 @@ static int lvts_calibration_init(struct device *dev, struct lvts_ctrl *lvts_ctrl
+ 	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
+ 	int i, ret;
+-	u32 gt;
+-
+-	/* A zero value for gt means that device has invalid efuse data */
+-	gt = (((u32 *)efuse_calibration)[0] >> lvts_data->gt_calib_bit_offset) & 0xff;
+ 
+ 	lvts_for_each_valid_sensor(i, lvts_ctrl_data) {
+ 		const struct lvts_sensor_data *sensor =
+@@ -867,6 +893,40 @@
  	return 0;
  }
  
@@ -759,50 +819,78 @@ index ab55b20..0e3456c 100644
  /*
   * The efuse bytes stream can be split into different chunk of
   * nvmems. This function reads and concatenate those into a single
-@@ -792,9 +859,12 @@ static int lvts_calibration_read(struct device *dev, struct lvts_domain *lvts_td
+@@ -917,26 +977,24 @@
  	return 0;
  }
  
 -static int lvts_golden_temp_init(struct device *dev, u8 *calib,
-+static int lvts_golden_temp_init(struct device *dev,
-+				 struct lvts_domain *lvts_td, u8 *calib,
- 				 const struct lvts_data *lvts_data)
- {
+-				 const struct lvts_data *lvts_data)
+-{
+-	u32 gt;
+-
+-	/*
+-	 * The golden temp information is contained in the first 32-bit
+-	 * word  of efuse data at a specific bit offset.
+-	 */
+-	gt = (((u32 *)calib)[0] >> lvts_data->gt_calib_bit_offset) & 0xff;
++static void lvts_golden_temp_init(struct device *dev, struct lvts_domain *lvts_td,
++				 const struct lvts_data *lvts_data, u8 gt)
++{
 +	int default_golden_temp = lvts_data->default_golden_temp ?:
 +				  LVTS_GOLDEN_TEMP_DEFAULT;
- 	u32 gt;
- 
- 	/*
-@@ -805,11 +875,16 @@ static int lvts_golden_temp_init(struct device *dev, u8 *calib,
  
  	/* A zero value for gt means that device has invalid efuse data */
  	if (gt && gt < LVTS_GOLDEN_TEMP_MAX)
 -		golden_temp = gt;
+-
+-	golden_temp_offset = golden_temp * 500 + lvts_data->temp_offset;
+-
+-	dev_info(dev, "%sgolden temp=%d\n", gt ? "" : "fake ", golden_temp);
+-
+-	return 0;
 +		lvts_td->golden_temp = gt;
 +	else
 +		lvts_td->golden_temp = default_golden_temp;
- 
--	golden_temp_offset = golden_temp * 500 + lvts_data->temp_offset;
++
 +	lvts_td->golden_temp_offset = lvts_td->golden_temp * 500 +
 +				      lvts_data->temp_offset;
- 
--	dev_info(dev, "%sgolden temp=%d\n", gt ? "" : "fake ", golden_temp);
++
 +	dev_info(dev, "%sgolden temp=%d\n",
 +		 gt && gt < LVTS_GOLDEN_TEMP_MAX ? "" : "default ",
 +		 lvts_td->golden_temp);
- 
- 	return 0;
  }
-@@ -828,7 +903,7 @@ static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
+ 
+ static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
+@@ -944,6 +1002,10 @@
+ {
+ 	size_t size = sizeof(*lvts_td->lvts_ctrl) * lvts_data->num_lvts_ctrl;
+ 	struct lvts_ctrl *lvts_ctrl;
++	unsigned int gt_offset = lvts_data->gt_calib_bit_offset;
++	unsigned int byte = gt_offset / 8;
++	unsigned int shift = gt_offset % 8;
++	u8 gt;
+ 	int i, ret;
+ 
+ 	/*
+@@ -953,9 +1015,14 @@
  	if (ret)
  		return ret;
  
 -	ret = lvts_golden_temp_init(dev, lvts_td->calib, lvts_data);
-+	ret = lvts_golden_temp_init(dev, lvts_td, lvts_td->calib, lvts_data);
- 	if (ret)
- 		return ret;
+-	if (ret)
+-		return ret;
++	if (byte + !!shift >= lvts_td->calib_len)
++		return -EINVAL;
++
++	gt = lvts_td->calib[byte] >> shift;
++	if (shift)
++		gt |= lvts_td->calib[byte + 1] << (8 - shift);
++
++	lvts_golden_temp_init(dev, lvts_td, lvts_data, gt);
  
-@@ -840,16 +915,25 @@ static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
+ 	lvts_ctrl = devm_kzalloc(dev, size, GFP_KERNEL);
+ 	if (!lvts_ctrl)
+@@ -965,16 +1032,25 @@
  
  		lvts_ctrl[i].base = lvts_td->base + lvts_data->lvts_ctrl[i].offset;
  		lvts_ctrl[i].lvts_data = lvts_data;
@@ -828,11 +916,11 @@ index ab55b20..0e3456c 100644
 +			ret = lvts_calibration_init(dev, &lvts_ctrl[i],
 +						    &lvts_data->lvts_ctrl[i],
 +						    lvts_td->calib,
-+						    lvts_td->calib_len);
++						    lvts_td->calib_len, gt);
  		if (ret)
  			return ret;
  
-@@ -963,6 +1047,9 @@ static int lvts_domain_reset(struct device *dev, struct reset_control *reset)
+@@ -1088,6 +1164,9 @@
  {
  	int ret;
  
@@ -842,7 +930,7 @@ index ab55b20..0e3456c 100644
  	ret = reset_control_assert(reset);
  	if (ret)
  		return ret;
-@@ -1043,6 +1130,16 @@ static int lvts_ctrl_calibrate(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1179,6 +1258,16 @@
  
  static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  {
@@ -859,7 +947,7 @@ index ab55b20..0e3456c 100644
  	u32 value;
  
  	/*
-@@ -1061,8 +1158,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1197,8 +1286,8 @@
  	/*
  	 * LVTS_CALSCALE : ADC voltage round
  	 */
@@ -870,7 +958,7 @@ index ab55b20..0e3456c 100644
  
  	/*
  	 * LVTS_MSRCTL0 : Sensor filtering strategy
-@@ -1083,8 +1180,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1219,8 +1308,8 @@
  	 * 6-8  : Sensor2 filter
  	 * 9-11 : Sensor3 filter
  	 */
@@ -881,7 +969,7 @@ index ab55b20..0e3456c 100644
  	writel(value, LVTS_MSRCTL0(lvts_ctrl->base));
  
  	/*
-@@ -1127,7 +1224,7 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1263,7 +1352,7 @@
  	 *       9 - 0  : Period unit
  	 *
  	 */
@@ -890,7 +978,7 @@ index ab55b20..0e3456c 100644
  	writel(value, LVTS_MONCTL1(lvts_ctrl->base));
  
  	/*
-@@ -1140,7 +1237,7 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1276,7 +1365,7 @@
  	 *       9-0  : Interval unit in PERIOD_UNIT between each sensor
  	 *
  	 */
@@ -899,7 +987,7 @@ index ab55b20..0e3456c 100644
  	writel(value, LVTS_MONCTL2(lvts_ctrl->base));
  
  	return lvts_irq_init(lvts_ctrl);
-@@ -1148,6 +1245,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1284,6 +1373,8 @@
  
  static int lvts_ctrl_start(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  {
@@ -908,7 +996,7 @@ index ab55b20..0e3456c 100644
  	struct lvts_sensor *lvts_sensors = lvts_ctrl->sensors;
  	struct thermal_zone_device *tz;
  	u32 sensor_map = 0;
-@@ -1166,8 +1265,7 @@ static int lvts_ctrl_start(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1302,8 +1393,7 @@
  
  		int dt_id = lvts_sensors[i].dt_id;
  
@@ -918,7 +1006,7 @@ index ab55b20..0e3456c 100644
  		if (IS_ERR(tz)) {
  			/*
  			 * This thermal zone is not described in the
-@@ -1290,6 +1388,9 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
+@@ -1426,6 +1516,9 @@
  			return ret;
  		}
  
@@ -928,7 +1016,7 @@ index ab55b20..0e3456c 100644
  		ret = lvts_ctrl_configure(dev, lvts_ctrl);
  		if (ret) {
  			dev_dbg(dev, "Failed to configure controller");
-@@ -1322,9 +1423,12 @@ static int lvts_probe(struct platform_device *pdev)
+@@ -1458,9 +1551,12 @@
  	if (!lvts_data)
  		return -ENODEV;
  
@@ -944,7 +1032,7 @@ index ab55b20..0e3456c 100644
  
  	res = platform_get_mem_or_io(pdev, 0);
  	if (!res)
-@@ -1334,15 +1438,12 @@ static int lvts_probe(struct platform_device *pdev)
+@@ -1470,15 +1566,12 @@
  	if (IS_ERR(lvts_td->base))
  		return dev_err_probe(dev, PTR_ERR(lvts_td->base), "Failed to map io resource\n");
  
@@ -966,7 +1054,7 @@ index ab55b20..0e3456c 100644
  
  	ret = lvts_domain_init(dev, lvts_td, lvts_data);
  	if (ret)
-@@ -1352,10 +1453,16 @@ static int lvts_probe(struct platform_device *pdev)
+@@ -1488,10 +1581,16 @@
  	 * At this point the LVTS is initialized and enabled. We can
  	 * safely enable the interrupt.
  	 */
@@ -987,10 +1075,13 @@ index ab55b20..0e3456c 100644
  
  	platform_set_drvdata(pdev, lvts_td);
  
-@@ -1373,6 +1480,110 @@ static void lvts_remove(struct platform_device *pdev)
- 		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], false);
- }
- 
+@@ -1520,6 +1619,110 @@
+ 		VALID_SENSOR_MAP(1, 1, 0, 0),
+ 		.offset = 0x0,
+ 		.mode = LVTS_MSR_FILTERED_MODE,
++	},
++};
++
 +#define MT6878_CTRL_SPEED(_group) \
 +	.period_unit = 1, \
 +	.group_interval = (_group), \
@@ -1092,13 +1183,10 @@ index ab55b20..0e3456c 100644
 +		.offset = 0x0,
 +		.mode = LVTS_MSR_FILTERED_MODE,
 +		MT6878_CTRL_SPEED(138),
-+	},
-+};
-+
- static const struct lvts_ctrl_data mt7988_lvts_ap_data_ctrl[] = {
- 	{
- 		.lvts_sensor = {
-@@ -1417,7 +1628,8 @@ static int lvts_suspend(struct device *dev)
+ 	},
+ };
+ 
+@@ -1567,7 +1770,8 @@
  		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], false);
  	}
  
@@ -1108,7 +1196,7 @@ index ab55b20..0e3456c 100644
  
  	return 0;
  }
-@@ -1429,9 +1641,11 @@ static int lvts_resume(struct device *dev)
+@@ -1579,9 +1783,11 @@
  
  	lvts_td = dev_get_drvdata(dev);
  
@@ -1123,10 +1211,11 @@ index ab55b20..0e3456c 100644
  
  	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
  		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], true);
-@@ -1445,6 +1659,15 @@ static int lvts_resume(struct device *dev)
+@@ -1594,6 +1800,15 @@
+ 
  static const u32 default_conn_cmds[] = { 0xC103FFFF, 0xC502FF55 };
  static const u32 mt7988_conn_cmds[] = { 0xC103FFFF, 0xC502FC55 };
- 
++
 +/* Nothing OS 4.1 LVTS device generation v6 initialization sequence. */
 +static const u32 mt6878_init_cmds[] = {
 +	0xC1030300, 0xC10307A6, 0xC1030500, 0xC1030447,
@@ -1135,14 +1224,17 @@ index ab55b20..0e3456c 100644
 +};
 +
 +static const u32 mt6878_post_calib_cmds[] = { 0xC10306F8 };
-+
+ 
  /*
   * Write device mask: 0xC1030000
-  */
-@@ -1753,6 +1976,60 @@ static const struct lvts_ctrl_data mt8195_lvts_ap_data_ctrl[] = {
- 	}
- };
- 
+@@ -2026,6 +2241,62 @@
+ 	.temp_offset	= LVTS_COEFF_B_MT7987,
+ 	.gt_calib_bit_offset = 32,
+ 	.def_calibration = 19380,
++	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
++	.ops = &lvts_platform_ops_mt7988,
++};
++
 +static const struct lvts_data mt6878_lvts_mcu_data = {
 +	.lvts_ctrl = mt6878_lvts_mcu_data_ctrl,
 +	.conn_cmd = default_conn_cmds,
@@ -1195,15 +1287,13 @@ index ab55b20..0e3456c 100644
 +	.no_clk = true,
 +	.no_reset = true,
 +	.polling_only = true,
-+};
-+
- static const struct lvts_data mt7988_lvts_ap_data = {
- 	.lvts_ctrl	= mt7988_lvts_ap_data_ctrl,
- 	.conn_cmd	= mt7988_conn_cmds,
-@@ -1857,6 +2134,9 @@ static const struct lvts_data mt8195_lvts_ap_data = {
  };
  
+ static const struct lvts_data mt7988_lvts_ap_data = {
+@@ -2173,6 +2444,9 @@
+ 
  static const struct of_device_id lvts_of_match[] = {
+ 	{ .compatible = "mediatek,mt7987-lvts-ap", .data = &mt7987_lvts_ap_data },
 +	{ .compatible = "mediatek,mt6878-lvts-mcu", .data = &mt6878_lvts_mcu_data },
 +	{ .compatible = "mediatek,mt6878-lvts-ap", .data = &mt6878_lvts_ap_data },
 +	{ .compatible = "mediatek,mt6878-lvts-gpu", .data = &mt6878_lvts_gpu_data },
@@ -1211,13 +1301,13 @@ index ab55b20..0e3456c 100644
  	{ .compatible = "mediatek,mt8186-lvts", .data = &mt8186_lvts_data },
  	{ .compatible = "mediatek,mt8188-lvts-mcu", .data = &mt8188_lvts_mcu_data },
 diff --git a/include/dt-bindings/thermal/mediatek,lvts-thermal.h b/include/dt-bindings/thermal/mediatek,lvts-thermal.h
-index ddc7302..75ad6fc 100644
 --- a/include/dt-bindings/thermal/mediatek,lvts-thermal.h
 +++ b/include/dt-bindings/thermal/mediatek,lvts-thermal.h
-@@ -7,6 +7,33 @@
+@@ -6,6 +6,33 @@
+ 
  #ifndef __MEDIATEK_LVTS_DT_H
  #define __MEDIATEK_LVTS_DT_H
- 
++
 +#define MT6878_MCU_TS1_0	0
 +#define MT6878_MCU_TS1_1	1
 +#define MT6878_MCU_TS1_2	2
@@ -1244,7 +1334,6 @@ index ddc7302..75ad6fc 100644
 +#define MT6878_AP_TS7_3		8
 +
 +#define MT6878_GPU_TS8_0	0
-+
- #define MT7988_CPU_0		0
- #define MT7988_CPU_1		1
- #define MT7988_ETH2P5G_0	2
+ 
+ #define MT7987_CPU		0
+ #define MT7987_ETH2P5G		1
