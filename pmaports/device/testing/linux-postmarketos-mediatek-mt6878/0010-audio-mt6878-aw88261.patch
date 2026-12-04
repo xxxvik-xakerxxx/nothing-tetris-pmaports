@@ -679,23 +679,26 @@ diff --git a/drivers/clk/mediatek/clk-mt6878-topckgen.c b/drivers/clk/mediatek/c
 diff --git a/sound/soc/codecs/aw88261.c b/sound/soc/codecs/aw88261.c
 --- a/sound/soc/codecs/aw88261.c
 +++ b/sound/soc/codecs/aw88261.c
-@@ -653,6 +653,23 @@
+@@ -653,6 +653,26 @@
  	aw88261_start_pa(aw88261);
  }
  
++static void aw88261_set_power(struct aw88261 *aw88261, bool enable)
++{
++	mutex_lock(&aw88261->lock);
++	if (enable)
++		aw88261_start(aw88261);
++	else
++		aw88261_dev_stop(aw88261->aw_pa);
++	mutex_unlock(&aw88261->lock);
++}
++
 +static int aw88261_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
 +{
 +	struct aw88261 *aw88261 = snd_soc_component_get_drvdata(dai->component);
 +
-+	if (stream != SNDRV_PCM_STREAM_PLAYBACK)
-+		return 0;
-+
-+	mutex_lock(&aw88261->lock);
-+	if (mute)
-+		aw88261_dev_stop(aw88261->aw_pa);
-+	else
-+		aw88261_start(aw88261);
-+	mutex_unlock(&aw88261->lock);
++	if (stream == SNDRV_PCM_STREAM_PLAYBACK)
++		aw88261_set_power(aw88261, !mute);
 +
 +	return 0;
 +}
@@ -703,7 +706,7 @@ diff --git a/sound/soc/codecs/aw88261.c b/sound/soc/codecs/aw88261.c
  static int aw88261_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
  {
  	struct snd_soc_component *component = dai->component;
-@@ -868,6 +885,7 @@
+@@ -868,6 +888,7 @@
  	.set_fmt = aw88261_set_fmt,
  	.hw_params = aw88261_hw_params,
  	.set_tdm_slot = aw88261_set_tdm_slot,
@@ -711,16 +714,10 @@ diff --git a/sound/soc/codecs/aw88261.c b/sound/soc/codecs/aw88261.c
  };
  
  static struct snd_soc_dai_driver aw88261_dai[] = {
-@@ -1032,33 +1050,9 @@
- 		aw88261_profile_get, aw88261_profile_set),
- };
+@@ -1038,27 +1059,16 @@ static int aw88261_playback_event(struct snd_soc_dapm_widget *w,
+ 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+ 	struct aw88261 *aw88261 = snd_soc_component_get_drvdata(component);
  
--static int aw88261_playback_event(struct snd_soc_dapm_widget *w,
--				struct snd_kcontrol *k, int event)
--{
--	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
--	struct aw88261 *aw88261 = snd_soc_component_get_drvdata(component);
--
 -	mutex_lock(&aw88261->lock);
 -	switch (event) {
 -	case SND_SOC_DAPM_PRE_PMU:
@@ -733,16 +730,38 @@ diff --git a/sound/soc/codecs/aw88261.c b/sound/soc/codecs/aw88261.c
 -		break;
 -	}
 -	mutex_unlock(&aw88261->lock);
--
--	return 0;
--}
--
++	aw88261_set_power(aw88261, false);
+ 
+ 	return 0;
+ }
+ 
  static const struct snd_soc_dapm_widget aw88261_dapm_widgets[] = {
  	 /* playback */
 -	SND_SOC_DAPM_AIF_IN_E("AIF_RX", "Speaker_Playback", 0, 0, 0, 0,
--					aw88261_playback_event,
++	SND_SOC_DAPM_AIF_IN_E("AIF_RX", "Speaker_Playback", 0, SND_SOC_NOPM, 0, 0,
+ 					aw88261_playback_event,
 -					SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
-+	SND_SOC_DAPM_AIF_IN("AIF_RX", "Speaker_Playback", 0, SND_SOC_NOPM, 0, 0),
++					SND_SOC_DAPM_POST_PMD),
  	SND_SOC_DAPM_OUTPUT("DAC Output"),
  
  	/* capture */
+@@ -1335,6 +1345,11 @@ static int aw88261_i2c_probe(struct i2c_client *i2c)
+ 	return ret;
+ }
+ 
++static void aw88261_i2c_shutdown(struct i2c_client *i2c)
++{
++	aw88261_set_power(i2c_get_clientdata(i2c), false);
++}
++
+ static const struct i2c_device_id aw88261_i2c_id[] = {
+ 	{ .name = "aw88261" },
+ 	{ }
+@@ -1353,6 +1368,7 @@ static struct i2c_driver aw88261_i2c_driver = {
+ 		.of_match_table = aw88261_of_table,
+ 	},
+ 	.probe = aw88261_i2c_probe,
++	.shutdown = aw88261_i2c_shutdown,
+ 	.id_table = aw88261_i2c_id,
+ };
+ module_i2c_driver(aw88261_i2c_driver);
