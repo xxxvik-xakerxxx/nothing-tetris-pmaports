@@ -2,7 +2,7 @@
 maintainer="BotchedRPR <igor.belwon@mentallysanemainliners.org>"
 pkgname=linux-postmarketos-mediatek-mt6878
 pkgver=7.2.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Mainline Linux kernel for MediaTek MT6878 devices"
 arch="aarch64"
 _carch="arm64"
@@ -104,12 +104,12 @@ _build_imx882_stream_compile_only() (
 		-e MEDIA_SUPPORT -e MEDIA_CAMERA_SUPPORT -e VIDEO_DEV \
 		-e MEDIA_PLATFORM_SUPPORT -e MEDIA_PLATFORM_DRIVERS \
 		-e MEDIA_CONTROLLER -e VIDEO_V4L2_SUBDEV_API -e V4L2_FWNODE \
-		-m VIDEO_IMX882_TETRIS -m VIDEO_MT6878_SENINF_GRAPH \
+		-e VIDEO_IMX882_TETRIS -m VIDEO_MT6878_SENINF_GRAPH \
 		-m MTK_MT6878_CCCI_FIRST_START -m MTK_MT6878_GPUEB_POWER \
 		-m COMMON_CLK_MT6878_INFRA_AO
 	make -j"$_jobs" -C "$builddir" O="$_out" \
 		ARCH="$_carch" LLVM=1 olddefconfig
-	grep -Fxq 'CONFIG_VIDEO_IMX882_TETRIS=m' "$_out/.config" || \
+	grep -Fxq 'CONFIG_VIDEO_IMX882_TETRIS=y' "$_out/.config" || \
 		die "IMX882 stream dependencies were not enabled in isolated CI config"
 	grep -Fxq 'CONFIG_VIDEO_MT6878_SENINF_GRAPH=m' "$_out/.config" || \
 		die "SENINF graph dependencies were not enabled in isolated CI config"
@@ -961,7 +961,7 @@ e4a5c38b8a25af66841a71658250079930300eb0f53417c83adba2a43654cac49dc01f31faed1532
 bdecab41ba16beadeed59e2a386cf308edd26e6e863af33bd8eb043d0fdb83a859bd65f1fc5f80b38ba0a8add63d74e241e98465832d3fb387550274de01b05e  mt6878-connectivity.patch
 94de30e267f1f0cc5e9bff69465e5243b06256490f8cf6cd59b12912cfb660b0b585b8272251c6582cabba7c6b5117f759e41d6e2ae316c306e7786220724eb2  mt6878-gnss.patch
 ce5f49a1c2ea87b64eef00bcce7fd77d009a4acb95213d89157166db7bd0d08638031241ebc9be0f817cfa2cc7bd67f3a964083c621d70e65dda5b3ca960853f  mt6878-gpu.patch
-3848689c6a1aea850b7f2dcd00cf2c5197760f90105a311c66360d51ec905524d504941afc387153abed829570647fc918a5dec994652f478d6d8ea3215d138a  mt6878-camera.patch
+86e2e7a6b70469ebc4de8dd10d6e3c875849f553fe31c834384aa142f3f8298eedc188761056221bc65b2dab4a8187a1c80be803c336bdb6aa4d0b55d201cb5a  mt6878-camera.patch
 4c3506cc3c13388c8deb11f24aa316bc15e6b4ccb901e9a9494eace643f7586e4ae303e1f41d794f0951c9629e4551c9f1b95d2462743820b842026583d797c5  mt6878-modem.patch
 01e19338c63698ab0b15ce527c5dc6123c085f5c10bfba98125b65fb265e2db4d12f5049dd8f735be7a8de6734801b17646454d986c966ea35a997154b9ba9b1  mt6878-vendor-connectivity.patch.vendor
 9dddf4be9fe0fb3b1ff3f818e168c1d460a898d1d1039eec8c959b924df2c28e4437ac094e139fe9379e10822a5c2060e6579ed915c196f532f68a7955e3b24e  mt6878-vendor-gnss.patch.vendor

@@ -41,10 +41,11 @@ mechanically copied B4.1 init, 4000x3000 preview and 4096x2304 video tables.
 It implements short exposure, analogue gain, VBLANK, HBLANK, pixel-array rate,
 C-PHY endpoint validation and checked stream/power cleanup. Source and fault
 tests are in `patches/camera-imx882/`; CI compiles it with an isolated Media
-config. No module or enabled sensor client is installed. The next runtime
-boundary is per-module identity/calibration and owned power plus a SENINF
-C-PHY receiver with IOMMU-backed capture buffers, not another identity-only
-probe. Preview and capture remain unavailable.
+config. The 7.2 kernel patch includes the checked 24 MHz MCLK handoff,
+partial-power cleanup and native V4L2 stream operations as a built-in
+compile-only target. Shipping configuration and DT still leave it disabled.
+Per-module calibration and SENINF with IOMMU-backed capture are required.
+Preview and capture remain unavailable.
 
 The same candidate adds SENINF resource/media-graph validation and exact
 vendor analog-power/mux transactions in `patches/camera-seninf/`. CI compiles

@@ -557,19 +557,21 @@ class SmokeInputs(unittest.TestCase):
         graph = self.package / smoke.CAMERA_GRAPH
         graph.parent.mkdir(parents=True, exist_ok=True)
         graph.write_bytes((root / "patches/camera-seninf/mt6878-seninf-graph.c").read_bytes())
-        spec = importlib.util.spec_from_file_location("lifecycle", root / "patches/camera-seninf-controller/generate-lifecycle.py")
-        lifecycle = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(lifecycle)
         sensor = self.package / "drivers/media/i2c/imx882-tetris-stream.c"
         sensor.parent.mkdir(parents=True)
-        sensor.write_text(lifecycle.sensor_source())
+        text = (root / smoke.PACKAGE / "mt6878-camera.patch").read_text()
+        section = text.split("+++ b/drivers/media/i2c/imx882-tetris-stream.c\n", 1)[1]
+        _, *lines = section.split("\ndiff --git ", 1)[0].splitlines()
+        sensor.write_text("\n".join(line[1:] for line in lines) + "\n")
         return root, graph, sensor
 
     def test_native_camera_overlays_keep_production_graph_target(self):
         root, graph, sensor = self.camera_overlay_fixture()
+        sensor_before = sensor.read_bytes()
         smoke.stage_camera_overlays(self.package, root)
         self.assertIn("mt6878_seninf_pm_resume", graph.read_text())
         self.assertIn("imx882_enable_streams", sensor.read_text())
+        self.assertEqual(sensor.read_bytes(), sensor_before)
         destination = self.package / Path(next(iter(smoke.CAMERA_SOURCES.values()))).parent
         self.assertFalse((destination / graph.name).exists())
         self.assertIn("mt6878_native_capture_receiver_stop", (destination / "mt6878-camsv-platform.c").read_text())

@@ -19,7 +19,7 @@ import urllib.request
 PACKAGE = Path("pmaports/device/testing/linux-postmarketos-mediatek-mt6878")
 CONFIG = "config-postmarketos-mediatek-mt6878.aarch64"
 MODULES = (
-    "VIDEO_IMX882_IDENTITY", "VIDEO_IMX882_TETRIS", "VIDEO_MT6878_SENINF_GRAPH",
+    "VIDEO_IMX882_IDENTITY", "VIDEO_MT6878_SENINF_GRAPH",
     "MTK_MT6878_CCCI_FIRST_START", "MTK_MT6878_GPUEB_POWER",
     "COMMON_CLK_MT6878_INFRA_AO",
     "TETRIS_GPUEB_FLAT_ANALYSIS",
@@ -28,6 +28,7 @@ ENABLE = (
     "MEDIA_SUPPORT", "MEDIA_CAMERA_SUPPORT", "VIDEO_DEV",
     "MEDIA_PLATFORM_SUPPORT", "MEDIA_PLATFORM_DRIVERS",
     "MEDIA_CONTROLLER", "VIDEO_V4L2_SUBDEV_API", "V4L2_FWNODE",
+    "VIDEO_IMX882_TETRIS",
     "I2C", "OF", "GPIOLIB", "COMMON_CLK", "REGULATOR", "PINCTRL",
 )
 OBJECTS = (
@@ -93,7 +94,6 @@ RESEARCH_OBJECTS = tuple(f"{RESEARCH_DIR}/{name}.o" for name in (
 CAMERA_MANIFEST = "patches/camera-pipeline-owner/STAGING.json"
 CAMERA_GRAPH = "drivers/media/platform/mediatek/seninf/mt6878-seninf-graph.c"
 CAMERA_REVIEW_PATCHES = (
-    "patches/camera-seninf-controller/imx882-native-streams.patch",
     "patches/camera-seninf-controller/native-bind.patch",
     "patches/camera-native-capture/native-pm.patch",
     "patches/camera-joint-reset/video-cold.patch",
@@ -859,9 +859,7 @@ def stage_camera_overlays(kernel, root=Path(".")):
     # Kbuild target, never introduce a duplicate object or replace parent Kbuild.
     shutil.copyfile(graph, staged)
     try:
-        run(["patch", "--batch", "--fuzz=0", "-p1", "-d", kernel,
-             "-i", (root / CAMERA_REVIEW_PATCHES[0]).resolve()])
-        for name in CAMERA_REVIEW_PATCHES[1:]:
+        for name in CAMERA_REVIEW_PATCHES:
             run(["patch", "--batch", "--fuzz=0", "-p1", "-d", destination,
                  "-i", (root / name).resolve()])
         shutil.copyfile(staged, graph)
@@ -1162,6 +1160,8 @@ def main():
     for symbol in MODULES:
         if f"CONFIG_{symbol}=m" not in config:
             raise ValueError(f"isolated dependency missing: {symbol}")
+    if "CONFIG_VIDEO_IMX882_TETRIS=y" not in config:
+        raise ValueError("isolated IMX882 stream driver must be built in")
     if args.research_owners:
         for symbol in CAMERA_ENABLE:
             if f"CONFIG_{symbol}=y" not in config:
