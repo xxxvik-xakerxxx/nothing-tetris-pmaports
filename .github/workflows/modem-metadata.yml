@@ -12,6 +12,9 @@ permissions:
   contents: read
   actions: read
 
+env:
+  TETRIS_LINUX_618_OVERLAY: ac91c32e4d3511c78ec6f5061da32b29bcfed0b7
+
 concurrency:
   group: ${{ inputs.drivers_only && 'modem-driver-rebuild' || 'modem-metadata-candidate' }}
   cancel-in-progress: false
@@ -117,7 +120,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           # This job checks the recorded Linux 6.18 / r181 module interfaces.
-          ref: ac91c32e4d3511c78ec6f5061da32b29bcfed0b7
+          ref: ${{ env.TETRIS_LINUX_618_OVERLAY }}
       - name: Fetch exact bootloader planner
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -131,6 +134,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
           export PATH="/usr/lib/llvm21/bin:$PATH"
           python3 ci/kernel-object-smoke.py --research-owners
           python3 -B patches/modem/infra-clocks/check.py \
@@ -168,6 +173,8 @@ jobs:
           done
       - name: Link native infrastructure clocks against genuine handset ABI
         run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
           export PATH="/usr/lib/llvm21/bin:$PATH"
           python3 -B patches/modem/infra-clocks/run_ci.py
       - uses: actions/upload-artifact@v7
@@ -192,6 +199,8 @@ jobs:
             --repository https://dl-cdn.alpinelinux.org/alpine/edge/community \
             clang21=21.1.8-r3 llvm21=21.1.8-r1 lld21=21.1.8-r1
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TETRIS_LINUX_618_OVERLAY }}
       - name: Fetch exact camera and shared-power source inputs
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -200,9 +209,14 @@ jobs:
           git init out/camera-modules
           git -C out/camera-modules fetch --depth=1 --filter=blob:none https://github.com/NothingOSS/android_kernel_modules_nothing_mt6878.git e96f60dc081ae3525ef43d4bcf0ee5ee97e53835
       - name: Check native source composition before compiling anything
-        run: python3 -B ci/kernel-object-smoke.py --prepare-only
+        run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
+          python3 -B ci/kernel-object-smoke.py --prepare-only
       - name: Compile and link one actual native modem and camera genpd provider
         run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
           export PATH="/usr/lib/llvm21/bin:$PATH"
           python3 -B ci/link-native-camera-vmm.py --md-first-off
       - uses: actions/upload-artifact@v7
@@ -218,16 +232,24 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The r182 packager requires a byte-identical baseline DTB.
+          ref: 5d507e51cfa665f069d3a17fcd143859542ba9fe
       - name: Install DT and immutable FIT packaging tools
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y python3 curl device-tree-compiler u-boot-tools e2fsprogs clang lld llvm make gcc flex bison bc libssl-dev
       - name: Compile the exact packaged native and HIF DTs only
-        run: python3 -B ci/kernel-object-smoke.py --dt-only --work /tmp/tetris-hif-dt-kernel
+        run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
+          python3 -B ci/kernel-object-smoke.py --dt-only --work /tmp/tetris-hif-dt-kernel
       - name: Repackage only the checked HIF DT into original r182 boot inputs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          GITHUB_SHA=$(git rev-parse HEAD)
+          export GITHUB_SHA
           python3 -B ci/build-hif-dt-image.py \
             --dtbs out/kernel-object-smoke/dtbs --output out/hif-r182-boot
       - uses: actions/upload-artifact@v7
