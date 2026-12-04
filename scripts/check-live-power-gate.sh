@@ -65,52 +65,46 @@ require_supply_status() {
 	esac
 }
 
-source_usb_type() {
-	awk '
+source_property() {
+	awk -F= -v key="$1" '
 		/^### tcpm-source-/ { in_source = 1; next }
 		/^### / { in_source = 0; next }
-		in_source && /^usb_type=/ {
-			print substr($0, 10)
-			exit
-		}
-	' "$outdir/power.txt"
-}
-
-source_current_max() {
-	awk '
-		/^### tcpm-source-/ { in_source = 1; next }
-		/^### / { in_source = 0; next }
-		in_source && /^current_max=/ {
-			print substr($0, 13)
-			exit
-		}
+		in_source && $1 == key { print substr($0, length(key) + 2); exit }
 	' "$outdir/power.txt"
 }
 
 require_source_current_policy() {
-	usb_type=$(source_usb_type)
-	current_max=$(source_current_max)
-	input_current_limit=$(supply_property_value mt6375-charger input_current_limit)
-	constant_charge_current=$(supply_property_value mt6375-charger constant_charge_current)
+	usb_type=$(source_property usb_type)
+	current_max=$(source_property current_max)
+	voltage_max=$(source_property voltage_max)
+	limit=500000
 
 	case "$current_max" in
 		''|*[!0-9]*) current_max=0 ;;
 	esac
-
-	case "$usb_type" in
-		*'PD'*|*'PD_PPS'*)
-			if [ "$current_max" -gt 0 ]; then
-				require_supply_value mt6375-charger input_current_limit "$current_max"
-				require_supply_value mt6375-charger constant_charge_current "$current_max"
-				return
-			fi
-			;;
+	case "$voltage_max" in
+		''|*[!0-9]*) voltage_max=0 ;;
 	esac
 
-	[ "$input_current_limit" = 500000 ] ||
-		fail "unclassified source must keep 500 mA input limit, got ${input_current_limit:-missing}"
-	[ "$constant_charge_current" = 500000 ] ||
-		fail "unclassified source must keep 500 mA charge current, got ${constant_charge_current:-missing}"
+	if [ "$current_max" -gt "$limit" ] &&
+	   [ "$voltage_max" -gt 0 ] && [ "$voltage_max" -le 21000000 ]; then
+		case "$usb_type" in
+			*'[C]'*)
+				if [ "$current_max" -ge 1500000 ]; then
+					limit=$current_max
+				fi
+				;;
+			*'[PD]'*|*'[PD_PPS]'*|*'[PD_SPR_AVS]'*|*'[PD_PPS_SPR_AVS]'*)
+				limit=$current_max
+				;;
+		esac
+	fi
+	if [ "$limit" -gt 2000000 ]; then
+		limit=2000000
+	fi
+
+	require_supply_value mt6375-charger input_current_limit "$((limit / 25000 * 25000))"
+	require_supply_value mt6375-charger constant_charge_current "$((limit / 50000 * 50000))"
 }
 
 if ! sshpass -p "$password" ssh $ssh_opts "$user@$host" sh -s -- "$password" \

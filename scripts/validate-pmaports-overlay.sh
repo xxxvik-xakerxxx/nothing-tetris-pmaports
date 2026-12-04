@@ -550,8 +550,8 @@ validate_charging_policy() {
 	grep -Fq '+static int tetris_policy_resume(struct device *dev)' "$policy_patch"
 	grep -Fq 'POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, 0' "$policy_patch"
 	grep -Fq 'require_source_current_policy' "$power_gate"
-	grep -Fq 'source_current_max()' "$power_gate"
-	grep -Fq 'unclassified source must keep 500 mA input limit' "$power_gate"
+	grep -Fq 'source_property current_max' "$power_gate"
+	grep -Fq 'limit=500000' "$power_gate"
 	grep -Fq 'require_supply_value mt6375-charger input_voltage_limit 4400000' \
 		"$power_gate"
 	grep -Fq 'require_supply_value mt6375-charger constant_charge_voltage 4480000' \

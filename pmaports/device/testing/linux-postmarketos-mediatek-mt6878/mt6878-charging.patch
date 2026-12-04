@@ -141,7 +141,7 @@ index 0000000..f28c69f
 +
 +...
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-index fd7e391..67074ab 100644
+index fd7e391..e33d34d 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 @@ -72,6 +72,34 @@
@@ -179,6 +179,15 @@ index fd7e391..67074ab 100644
  };
  
  &i2c2 {
+@@ -146,7 +174,7 @@
+ 		mt6375_gauge: battery-gauge {
+ 			compatible = "nothing,tetris-mt6375-gauge-monitor";
+ 			monitored-battery = <&battery>;
+-			power-supplies = <&mt6375_charger>;
++			power-supplies = <&mt6375_typec>;
+ 			io-channels = <&mt6375_auxadc 0>,
+ 				      <&mt6375_auxadc 1>,
+ 				      <&mt6375_auxadc 2>;
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
 index f0ede1c..0cac155 100644
 --- a/drivers/power/supply/Kconfig
@@ -1353,15 +1362,16 @@ index 0000000..22847b5
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/power/supply/nothing-tetris-charging-policy.c b/drivers/power/supply/nothing-tetris-charging-policy.c
 new file mode 100644
-index 0000000..3a56051
+index 0000000..f5129c0
 --- /dev/null
 +++ b/drivers/power/supply/nothing-tetris-charging-policy.c
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,479 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
 +#include <linux/device.h>
 +#include <linux/err.h>
 +#include <linux/jiffies.h>
++#include <linux/math.h>
 +#include <linux/module.h>
 +#include <linux/mutex.h>
 +#include <linux/of.h>
@@ -1379,6 +1389,8 @@ index 0000000..3a56051
 +#define TETRIS_POLICY_MIVR_UV		4400000
 +#define TETRIS_POLICY_COOL_CV_UV	4480000
 +#define TETRIS_POLICY_SOURCE_MAX_UV	21000000
++#define TETRIS_POLICY_AICR_STEP_UA	25000
++#define TETRIS_POLICY_ICHG_STEP_UA	50000
 +
 +/* POWER_SUPPLY_PROP_TEMP uses tenths of a degree Celsius. */
 +#define TETRIS_POLICY_COLD_STOP		0
@@ -1512,7 +1524,6 @@ index 0000000..3a56051
 +	union power_supply_propval val;
 +	enum power_supply_usb_type usb_type;
 +	int source_current_ua;
-+	int source_voltage_uv;
 +	int ret;
 +
 +	*current_ua = TETRIS_POLICY_USB_FALLBACK_UA;
@@ -1538,7 +1549,6 @@ index 0000000..3a56051
 +					POWER_SUPPLY_PROP_VOLTAGE_MAX, &val);
 +	if (ret || val.intval <= 0 || val.intval > TETRIS_POLICY_SOURCE_MAX_UV)
 +		return true;
-+	source_voltage_uv = val.intval;
 +
 +	switch (usb_type) {
 +	case POWER_SUPPLY_USB_TYPE_C:
@@ -1547,13 +1557,14 @@ index 0000000..3a56051
 +		break;
 +	case POWER_SUPPLY_USB_TYPE_PD:
 +	case POWER_SUPPLY_USB_TYPE_PD_PPS:
++	case POWER_SUPPLY_USB_TYPE_PD_SPR_AVS:
++	case POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS:
 +		break;
 +	default:
 +		return true;
 +	}
 +
-+	if (source_voltage_uv > 0)
-+		*current_ua = min_t(int, source_current_ua, TETRIS_POLICY_INPUT_MAX_UA);
++	*current_ua = min(source_current_ua, TETRIS_POLICY_INPUT_MAX_UA);
 +
 +	return true;
 +}
@@ -1599,12 +1610,14 @@ index 0000000..3a56051
 +	union power_supply_propval val;
 +	enum tetris_policy_zone zone;
 +	int charge_behaviour;
-+	int current_ua;
++	int current_ua, input_current_ua, charge_current_ua;
 +	int cv_uv;
 +	int ret;
 +	bool online;
 +
 +	online = tetris_policy_source_limit(policy, &current_ua);
++	input_current_ua = rounddown(current_ua, TETRIS_POLICY_AICR_STEP_UA);
++	charge_current_ua = rounddown(current_ua, TETRIS_POLICY_ICHG_STEP_UA);
 +	charge_behaviour = online ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
 +				      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
 +
@@ -1613,8 +1626,8 @@ index 0000000..3a56051
 +	if (ret) {
 +		dev_warn_ratelimited(policy->dev,
 +				     "battery temperature unavailable: %d\n", ret);
-+		return tetris_policy_program(policy, current_ua, current_ua,
-+					     policy->normal_cv_uv,
++		return tetris_policy_program(policy, input_current_ua,
++					     charge_current_ua, policy->normal_cv_uv,
 +					     POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
 +	}
 +
@@ -1627,12 +1640,13 @@ index 0000000..3a56051
 +	if (zone == TETRIS_POLICY_COLD || zone == TETRIS_POLICY_HOT)
 +		charge_behaviour = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
 +
-+	if (!tetris_policy_needs_programming(policy, current_ua, current_ua,
++	if (!tetris_policy_needs_programming(policy, input_current_ua,
++					     charge_current_ua,
 +					     cv_uv, charge_behaviour))
 +		return 0;
 +
-+	ret = tetris_policy_program(policy, current_ua, current_ua, cv_uv,
-+				    charge_behaviour);
++	ret = tetris_policy_program(policy, input_current_ua, charge_current_ua,
++				    cv_uv, charge_behaviour);
 +	if (ret) {
 +		tetris_policy_inhibit(policy);
 +		dev_warn_ratelimited(policy->dev,
