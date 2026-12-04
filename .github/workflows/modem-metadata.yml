@@ -7,6 +7,10 @@ on:
         description: Rebuild driver and DT evidence without repeating an unchanged full native kernel link
         type: boolean
         default: false
+      producer_only:
+        description: Run host ABI fixtures only (takes precedence over drivers_only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,22 +18,27 @@ permissions:
 
 env:
   TETRIS_LINUX_618_OVERLAY: ac91c32e4d3511c78ec6f5061da32b29bcfed0b7
+  TETRIS_HIF_BASELINE: 5d507e51cfa665f069d3a17fcd143859542ba9fe
 
 concurrency:
-  group: ${{ inputs.drivers_only && 'modem-driver-rebuild' || 'modem-metadata-candidate' }}
+  group: ${{ inputs.producer_only && 'modem-producer-fixtures' || inputs.drivers_only && 'modem-driver-rebuild' || 'modem-metadata-candidate' }}
   cancel-in-progress: false
 
 jobs:
   producer-import:
-    if: ${{ !inputs.drivers_only }}
-    runs-on: ubuntu-latest
+    if: ${{ inputs.producer_only || !inputs.drivers_only }}
+    # Keep the reviewed C11 producers byte-identical; newer hosts reject their
+    # fixed-width digest literals under -Werror.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      CC: clang-18
     steps:
       - uses: actions/checkout@v6
       - name: Install native fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y build-essential clang python3 p7zip-full
+          sudo apt-get install --no-install-recommends -y build-essential clang-18 python3 p7zip-full
       - name: Fetch exact vendor and bootloader producers
         run: |
           git init out/vendor
@@ -52,8 +61,6 @@ jobs:
           python3 ci/modem-metadata-native.py --vendor out/vendor --uboot out/uboot
       - name: Execute unattached SMEM transaction fixtures
         id: smem
-        env:
-          CC: clang
         run: |
           set -euo pipefail
           mkdir out/modem-smem-native
@@ -71,8 +78,6 @@ jobs:
             '{"commit":"${{ github.sha }}","step_outcome":"${{ steps.smem.outcome }}","mode":"native-asan-ubsan","physical_map_executed":false,"hardware_readiness":false}' \
             > out/modem-smem-native/RESULT.json
       - name: Execute actual packaged import to SMEM plan
-        env:
-          CC: clang
         run: |
           set -euo pipefail
           python3 patches/modem/drafts/runtime-metadata/check_packaged_smem.py \
@@ -82,12 +87,15 @@ jobs:
           python3 patches/modem/drafts/runtime-smem-consumer/run_native_ci.py \
             --vendor out/vendor \
             2>&1 | tee out/modem-smem-native/private-consumer.log
-          python3 -B patches/modem/drafts/runtime-hif-resources/run_native_ci.py \
+      - name: Verify resources against the reviewed HIF package
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$TETRIS_HIF_BASELINE"
+          git worktree add --detach out/hif-baseline "$TETRIS_HIF_BASELINE"
+          python3 -B out/hif-baseline/patches/modem/drafts/runtime-hif-resources/run_native_ci.py \
             --vendor out/vendor --report out/modem-smem-native/hif-resources.json \
             2>&1 | tee out/modem-smem-native/hif-resources.log
       - name: Execute real SMEM boot-evidence producer and decoder
-        env:
-          CC: clang
         run: |
           set -euo pipefail
           python3 -B patches/modem/drafts/smem-boot-evidence/check.py \
@@ -104,6 +112,7 @@ jobs:
           if-no-files-found: error
 
   driver-objects:
+    if: ${{ !inputs.producer_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     container:
@@ -120,7 +129,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           # The frozen HIF resource evidence includes the SHA256 of this exact APKBUILD.
-          ref: 5d507e51cfa665f069d3a17fcd143859542ba9fe
+          ref: ${{ env.TETRIS_HIF_BASELINE }}
       - name: Fetch exact bootloader planner
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -185,7 +194,7 @@ jobs:
           if-no-files-found: error
 
   native-provider-link:
-    if: ${{ !inputs.drivers_only }}
+    if: ${{ !inputs.drivers_only && !inputs.producer_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 95
     container:
@@ -227,14 +236,14 @@ jobs:
           if-no-files-found: error
 
   hif-dt-image:
-    if: ${{ !inputs.drivers_only }}
+    if: ${{ !inputs.drivers_only && !inputs.producer_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
           # The r182 packager requires a byte-identical baseline DTB.
-          ref: 5d507e51cfa665f069d3a17fcd143859542ba9fe
+          ref: ${{ env.TETRIS_HIF_BASELINE }}
       - name: Install DT and immutable FIT packaging tools
         run: |
           sudo apt-get update
