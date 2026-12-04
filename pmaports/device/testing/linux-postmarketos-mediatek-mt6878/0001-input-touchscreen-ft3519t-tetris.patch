@@ -15,7 +15,7 @@
  	// NOTE: Will be replaced by our to-be-bootloader. Keep in for now.
  	chosen {
  		bootargs = "clk_ignore_unused";
-@@ -62,14 +70,101 @@
+@@ -62,14 +70,100 @@
  	};
  };
  
@@ -39,9 +39,8 @@
 +		reg = <0x38>;
 +		interrupt-parent = <&pio>;
 +		interrupts = <7 IRQ_TYPE_EDGE_FALLING>;
-+		focaltech,dvdd-gpio = <&pio 69 GPIO_ACTIVE_HIGH>;
-+		focaltech,reset-gpio = <&pio 6 GPIO_ACTIVE_LOW>;
-+		focaltech,irq-gpio = <&pio 7 IRQ_TYPE_EDGE_FALLING>;
++		dvdd-gpios = <&pio 69 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&pio 6 GPIO_ACTIVE_LOW>;
 +		focaltech,max-touch-number = <10>;
 +		focaltech,display-coords = <0 0 1080 2400>;
 +		vdd-supply = <&touch_vdd_3v0>;
@@ -726,7 +725,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_config.h new/drivers/i
 diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/input/touchscreen/FT3519/focaltech_core.c
 --- orig/drivers/input/touchscreen/FT3519/focaltech_core.c	1970-01-01 03:00:00
 +++ new/drivers/input/touchscreen/FT3519/focaltech_core.c	2026-07-23 11:42:30
-@@ -0,0 +1,2285 @@
+@@ -0,0 +1,2184 @@
 +/*
 + *
 + * FocalTech TouchScreen driver.
@@ -762,8 +761,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +*****************************************************************************/
 +#include <linux/of.h>
 +#include <linux/of_device.h>
-+#include <linux/of_gpio.h>
-+#include <linux/of_irq.h>
++#include <linux/gpio/consumer.h>
 +
 +#if defined(CONFIG_DRM_MEDIATEK_V2)
 +#include "mtk_disp_notify.h"
@@ -873,10 +871,16 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +
 +int fts_reset_proc(struct fts_ts_data *ts_data,int hdelayms)
 +{
++    int ret;
++
 +    FTS_DEBUG("tp reset");
-+    gpio_direction_output(fts_data->pdata->reset_gpio, 0);
++    ret = gpiod_set_value_cansleep(ts_data->reset_gpio, 1);
++    if (ret)
++        return ret;
 +    msleep(1);
-+    gpio_direction_output(fts_data->pdata->reset_gpio, 1);
++    ret = gpiod_set_value_cansleep(ts_data->reset_gpio, 0);
++    if (ret)
++        return ret;
 +    if (hdelayms) {
 +        msleep(hdelayms);
 +    }
@@ -1875,17 +1879,8 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +
 +static int fts_irq_registration(struct fts_ts_data *ts_data)
 +{
-+    int ret = 0;
-+    struct fts_ts_platform_data *pdata = ts_data->pdata;
-+
-+    ts_data->irq = gpio_to_irq(pdata->irq_gpio);
-+    pdata->irq_gpio_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
-+    FTS_INFO("irq:%d, flag:%x", ts_data->irq, pdata->irq_gpio_flags);
-+    ret = request_threaded_irq(ts_data->irq, NULL, fts_irq_handler,
-+                               pdata->irq_gpio_flags,
-+                               FTS_DRIVER_NAME, ts_data);
-+
-+    return ret;
++    return request_threaded_irq(ts_data->irq, NULL, fts_irq_handler,
++                                IRQF_ONESHOT, FTS_DRIVER_NAME, ts_data);
 +}
 +
 +#if FTS_PEN_EN
@@ -2148,7 +2143,9 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +    if (enable) {
 +        if (ts_data->power_disabled) {
 +            FTS_DEBUG("regulator enable !");
-+            gpio_direction_output(ts_data->pdata->reset_gpio, 0);
++            ret = gpiod_set_value_cansleep(ts_data->reset_gpio, 1);
++            if (ret)
++                return ret;
 +            msleep(1);
 +
 +            if (!IS_ERR_OR_NULL(ts_data->vdd)) {
@@ -2164,15 +2161,8 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +                    FTS_ERROR("enable vcc_i2c regulator failed,ret=%d", ret);
 +                }
 +            }
-+#if 0
-+	    FTS_DEBUG("[GPIO] avdd gpio pull hight");
-+            ret = gpio_direction_output(ts_data->pdata->avdd_gpio, 1);
-+            if (ret) {
-+                FTS_ERROR("[GPIO]set_direction for avdd gpio hight failed");
-+            }
-+#endif
 +            FTS_DEBUG("[GPIO] dvdd gpio pull hight");
-+            ret = gpio_direction_output(ts_data->pdata->dvdd_gpio, 1);
++            ret = gpiod_direction_output(ts_data->dvdd_gpio, 1);
 +            if (ret) {
 +                FTS_ERROR("[GPIO]set_direction for dvdd gpio failed");
 +            }
@@ -2181,7 +2171,9 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +    } else {
 +        if (!ts_data->power_disabled) {
 +            FTS_DEBUG("regulator disable !");
-+            gpio_direction_output(ts_data->pdata->reset_gpio, 0);
++            ret = gpiod_set_value_cansleep(ts_data->reset_gpio, 1);
++            if (ret)
++                return ret;
 +            msleep(1);
 +
 +            if (!IS_ERR_OR_NULL(ts_data->vdd)) {
@@ -2197,15 +2189,8 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +                }
 +            }
 +
-+#if 0
-+            FTS_DEBUG("[GPIO] avdd gpio pull low");
-+            ret = gpio_direction_output(ts_data->pdata->avdd_gpio, 0);
-+            if (ret) {
-+                FTS_ERROR("[GPIO]set_direction for avdd gpio hight failed");
-+            }
-+#endif
 +            FTS_DEBUG("[GPIO] dvdd gpio pull low");
-+            ret = gpio_direction_output(ts_data->pdata->dvdd_gpio, 0);
++            ret = gpiod_direction_output(ts_data->dvdd_gpio, 0);
 +            if (ret) {
 +                FTS_ERROR("[GPIO]set_direction for dvdd gpio failed");
 +            }
@@ -2221,8 +2206,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +* Name: fts_power_source_init
 +* Brief: Init regulator power:vdd/vcc_io(if have), generally, no vcc_io
 +*        vdd---->vdd-supply in dts, kernel will auto add "-supply" to parse
-+*        Must be call after fts_gpio_configure() execute,because this function
-+*        will operate reset-gpio which request gpio in fts_gpio_configure()
 +* Input:
 +* Output:
 +* Return: return 0 if init power successfully, otherwise return error code
@@ -2263,26 +2246,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +        }
 +    }
 +
-+#if 0
-+    /* request avdd gpio*/
-+    //GPIO interface is left on the hardware schematic for software synchronization adaptation
-+    if (gpio_is_valid(ts_data->pdata->avdd_gpio)) {
-+        ret = gpio_request(ts_data->pdata->avdd_gpio, "fts_avdd_gpio");
-+        if (ret) {
-+            FTS_ERROR("[GPIO]avdd gpio request failed");
-+            goto err_avdd_gpio_dir;
-+        }
-+    }
-+#endif
-+   /* request dvdd gpio */
-+   if (gpio_is_valid(ts_data->pdata->dvdd_gpio)) {
-+        ret = gpio_request(ts_data->pdata->dvdd_gpio, "fts_dvdd_gpio");
-+        if (ret) {
-+            FTS_ERROR("[GPIO]dvdd gpio request failed");
-+            goto err_dvdd_gpio_dir;
-+        }
-+    }
-+
 +#if FTS_PINCTRL_EN
 +    fts_pinctrl_init(ts_data);
 +    fts_pinctrl_select_normal(ts_data);
@@ -2294,11 +2257,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +        FTS_ERROR("fail to enable power(regulator)");
 +    }
 +
-+err_dvdd_gpio_dir:
-+    if (gpio_is_valid(ts_data->pdata->avdd_gpio))
-+        gpio_free(ts_data->pdata->avdd_gpio);
-+
-+//err_avdd_gpio_dir:
 +    FTS_FUNC_EXIT();
 +    return ret;
 +}
@@ -2359,53 +2317,25 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +}
 +#endif /* FTS_POWER_SOURCE_CUST_EN */
 +
-+static int fts_gpio_configure(struct fts_ts_data *data)
++static int fts_gpio_configure(struct fts_ts_data *ts_data)
 +{
-+    int ret = 0;
++    struct device *dev = ts_data->dev;
 +
-+    FTS_FUNC_ENTER();
-+    /* request irq gpio */
-+    if (gpio_is_valid(data->pdata->irq_gpio)) {
-+        ret = gpio_request(data->pdata->irq_gpio, "fts_irq_gpio");
-+        if (ret) {
-+            FTS_ERROR("[GPIO]irq gpio request failed");
-+            goto err_irq_gpio_req;
-+        }
++    ts_data->irq = ts_data->client->irq;
++    if (ts_data->irq <= 0)
++        return dev_err_probe(dev, -EINVAL, "missing touchscreen IRQ\n");
 +
-+        ret = gpio_direction_input(data->pdata->irq_gpio);
-+        if (ret) {
-+            FTS_ERROR("[GPIO]set_direction for irq gpio failed");
-+            goto err_irq_gpio_dir;
-+        }
-+    }
++    ts_data->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++    if (IS_ERR(ts_data->reset_gpio))
++        return dev_err_probe(dev, PTR_ERR(ts_data->reset_gpio),
++                             "failed to get reset GPIO\n");
 +
-+    /* request reset gpio */
-+    if (gpio_is_valid(data->pdata->reset_gpio)) {
-+        ret = gpio_request(data->pdata->reset_gpio, "fts_reset_gpio");
-+        if (ret) {
-+            FTS_ERROR("[GPIO]reset gpio request failed");
-+            goto err_irq_gpio_dir;
-+        }
++    ts_data->dvdd_gpio = devm_gpiod_get(dev, "dvdd", GPIOD_ASIS);
++    if (IS_ERR(ts_data->dvdd_gpio))
++        return dev_err_probe(dev, PTR_ERR(ts_data->dvdd_gpio),
++                             "failed to get DVDD GPIO\n");
 +
-+        ret = gpio_direction_output(data->pdata->reset_gpio, 1);
-+        if (ret) {
-+            FTS_ERROR("[GPIO]set_direction for reset gpio failed");
-+            goto err_reset_gpio_dir;
-+        }
-+    }
-+
-+    FTS_FUNC_EXIT();
 +    return 0;
-+
-+err_reset_gpio_dir:
-+    if (gpio_is_valid(data->pdata->reset_gpio))
-+        gpio_free(data->pdata->reset_gpio);
-+err_irq_gpio_dir:
-+    if (gpio_is_valid(data->pdata->irq_gpio))
-+        gpio_free(data->pdata->irq_gpio);
-+err_irq_gpio_req:
-+    FTS_FUNC_EXIT();
-+    return ret;
 +}
 +
 +static int fts_bus_init(struct fts_ts_data *ts_data)
@@ -2520,26 +2450,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +                 pdata->key_x_coords[2], pdata->key_y_coords[2]);
 +    }
 +
-+    /* reset, irq gpio info */
-+    pdata->reset_gpio = of_get_named_gpio(np, "focaltech,reset-gpio", 0);
-+    if (pdata->reset_gpio < 0)
-+        FTS_ERROR("Unable to get reset_gpio");
-+
-+    pdata->irq_gpio = of_get_named_gpio(np, "focaltech,irq-gpio", 0);
-+    if (pdata->irq_gpio < 0)
-+        FTS_ERROR("Unable to get irq_gpio");
-+
-+   /* avdd, dvdd gpio info */
-+#if 0
-+    pdata->avdd_gpio = of_get_named_gpio_flags(np, "focaltech,avdd-gpio",
-+                        0, &pdata->avdd_gpio_flags);
-+    if (pdata->avdd_gpio < 0)
-+        FTS_ERROR("Unable to get reset_gpio");
-+#endif
-+    pdata->dvdd_gpio = of_get_named_gpio(np, "focaltech,dvdd-gpio", 0);
-+    if (pdata->dvdd_gpio < 0)
-+        FTS_ERROR("Unable to get irq_gpio");
-+
 +    ret = of_property_read_u32(np, "focaltech,max-touch-number", &temp_val);
 +    if (ret < 0) {
 +        FTS_ERROR("Unable to get max-touch-number, please check dts");
@@ -2553,8 +2463,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +            pdata->max_touch_number = temp_val;
 +    }
 +
-+    FTS_INFO("max touch number:%d, irq gpio:%d, reset gpio:%d",
-+             pdata->max_touch_number, pdata->irq_gpio, pdata->reset_gpio);
++    FTS_INFO("max touch number:%u", pdata->max_touch_number);
 +
 +    FTS_FUNC_EXIT();
 +    return 0;
@@ -2804,6 +2713,10 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +
 +    FTS_FUNC_ENTER();
 +    FTS_INFO("%s", FTS_DRIVER_VERSION);
++    ret = fts_gpio_configure(ts_data);
++    if (ret)
++        return ret;
++
 +    ts_data->pdata = kzalloc(sizeof(struct fts_ts_platform_data), GFP_KERNEL);
 +    if (!ts_data->pdata) {
 +        FTS_ERROR("allocate memory for platform_data fail");
@@ -2845,12 +2758,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +        goto err_buffer_init;
 +    }
 +
-+    ret = fts_gpio_configure(ts_data);
-+    if (ret) {
-+        FTS_ERROR("configure the gpios fail");
-+        goto err_gpio_config;
-+    }
-+
 +#if FTS_POWER_SOURCE_CUST_EN
 +    ret = fts_power_source_init(ts_data);
 +    if (ret) {
@@ -2860,7 +2767,9 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +#endif
 +
 +#if (!FTS_CHIP_IDC)
-+    fts_reset_proc(ts_data,200);
++    ret = fts_reset_proc(ts_data,200);
++    if (ret)
++        goto err_irq_req;
 +#endif
 +
 +    ret = fts_get_ic_information(ts_data);
@@ -2942,11 +2851,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +err_power_init:
 +    fts_power_source_exit(ts_data);
 +#endif
-+    if (gpio_is_valid(ts_data->pdata->reset_gpio))
-+        gpio_free(ts_data->pdata->reset_gpio);
-+    if (gpio_is_valid(ts_data->pdata->irq_gpio))
-+        gpio_free(ts_data->pdata->irq_gpio);
-+err_gpio_config:
 +    kfree_safe(ts_data->touch_buf);
 +err_buffer_init:
 +    input_unregister_device(ts_data->input_dev);
@@ -2993,12 +2897,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 +
 +    fts_notifier_callback_exit(ts_data);
 +
-+    if (gpio_is_valid(ts_data->pdata->reset_gpio))
-+        gpio_free(ts_data->pdata->reset_gpio);
-+
-+    if (gpio_is_valid(ts_data->pdata->irq_gpio))
-+        gpio_free(ts_data->pdata->irq_gpio);
-+
 +
 +#if FTS_POWER_SOURCE_CUST_EN
 +    fts_power_source_exit(ts_data);
@@ -3015,7 +2913,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.c new/drivers/inp
 diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.h new/drivers/input/touchscreen/FT3519/focaltech_core.h
 --- orig/drivers/input/touchscreen/FT3519/focaltech_core.h	1970-01-01 03:00:00
 +++ new/drivers/input/touchscreen/FT3519/focaltech_core.h	2026-07-23 11:31:26
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,433 @@
 +/*
 + *
 + * FocalTech TouchScreen driver.
@@ -3064,7 +2962,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.h new/drivers/inp
 +#include <linux/delay.h>
 +#include <linux/slab.h>
 +#include <linux/vmalloc.h>
-+#include <linux/gpio.h>
 +#include <linux/regulator/consumer.h>
 +#include <linux/uaccess.h>
 +#include <linux/firmware.h>
@@ -3188,14 +3085,6 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.h new/drivers/inp
 +};
 +
 +struct fts_ts_platform_data {
-+    u32 irq_gpio;
-+    u32 irq_gpio_flags;
-+    u32 reset_gpio;
-+    u32 reset_gpio_flags;
-+    u32 avdd_gpio;
-+    u32 avdd_gpio_flags;
-+    u32 dvdd_gpio;
-+    u32 dvdd_gpio_flags;
 +    bool have_key;
 +    u32 key_number;
 +    u32 keys[FTS_MAX_KEYS];
@@ -3248,6 +3137,8 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_core.h new/drivers/inp
 +    struct i2c_client *client;
 +    struct spi_device *spi;
 +    struct device *dev;
++    struct gpio_desc *reset_gpio;
++    struct gpio_desc *dvdd_gpio;
 +    struct input_dev *input_dev;
 +    struct input_dev *pen_dev;
 +    struct fts_ts_platform_data *pdata;
@@ -3921,7 +3812,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_esdcheck.c new/drivers
 diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_ex_fun.c new/drivers/input/touchscreen/FT3519/focaltech_ex_fun.c
 --- orig/drivers/input/touchscreen/FT3519/focaltech_ex_fun.c	1970-01-01 03:00:00
 +++ new/drivers/input/touchscreen/FT3519/focaltech_ex_fun.c	2026-07-23 14:25:47
-@@ -0,0 +1,1699 @@
+@@ -0,0 +1,1697 @@
 +/*
 + *
 + * FocalTech TouchScreen driver.
@@ -4815,9 +4706,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_ex_fun.c new/drivers/i
 +    count += snprintf(buf + count, PAGE_SIZE, "Max Touchs:%d\n",
 +                      pdata->max_touch_number);
 +
-+    count += snprintf(buf + count, PAGE_SIZE,
-+                      "reset gpio:%d,int gpio:%d,irq:%d\n",
-+                      pdata->reset_gpio, pdata->irq_gpio, ts_data->irq);
++    count += snprintf(buf + count, PAGE_SIZE, "irq:%d\n", ts_data->irq);
 +
 +    count += snprintf(buf + count, PAGE_SIZE, "IC ID:0x%02x%02x\n",
 +                      ts_data->ic_info.ids.chip_idh,
@@ -8703,7 +8592,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_flash.h new/drivers/in
 +++ new/drivers/input/touchscreen/FT3519/focaltech_flash.h	2026-07-23 11:31:26
 @@ -0,0 +1,230 @@
 +/************************************************************************
-+* Copyright (c) 2012-2020, Focaltech Systems (R)£¬All Rights Reserved.
++* Copyright (c) 2012-2020, Focaltech Systems (R)ï¼ŒAll Rights Reserved.
 +*
 +* File Name: focaltech_flash.h
 +*
@@ -13898,7 +13787,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_test/focaltech_test_in
 +++ new/drivers/input/touchscreen/FT3519/focaltech_test/focaltech_test_ini.c	2026-07-23 11:31:26
 @@ -0,0 +1,1437 @@
 +/************************************************************************
-+* Copyright (c) 2012-2020, Focaltech Systems (R)£¬All Rights Reserved.
++* Copyright (c) 2012-2020, Focaltech Systems (R)ï¼ŒAll Rights Reserved.
 +*
 +* File Name: focaltech_test_ini.c
 +*
@@ -15339,7 +15228,7 @@ diff -ruN orig/drivers/input/touchscreen/FT3519/focaltech_test/focaltech_test_in
 +++ new/drivers/input/touchscreen/FT3519/focaltech_test/focaltech_test_ini.h	2026-07-23 11:31:26
 @@ -0,0 +1,149 @@
 +/************************************************************************
-+* Copyright (c) 2012-2020, Focaltech Systems (R)£¬All Rights Reserved.
++* Copyright (c) 2012-2020, Focaltech Systems (R)ï¼ŒAll Rights Reserved.
 +*
 +* File Name: focaltech_test_ini.h
 +*

@@ -32,6 +32,9 @@ ENABLE = (
     "I2C", "OF", "GPIOLIB", "COMMON_CLK", "REGULATOR", "PINCTRL",
 )
 OBJECTS = (
+    "drivers/input/touchscreen/FT3519/focaltech_core.o",
+    "drivers/input/touchscreen/FT3519/focaltech_ex_fun.o",
+    "drivers/input/touchscreen/FT3519/focaltech_i2c.o",
     "drivers/media/i2c/imx882-identity.o",
     "drivers/media/i2c/imx882-tetris-stream.o",
     "drivers/media/platform/mediatek/seninf/mt6878-seninf-graph.o",

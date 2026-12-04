@@ -424,7 +424,7 @@ index 0000000..184e22b
 +		};
 +};
 diff --git a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
-index 7dea407..e29601c 100644
+index c75648a..16fe850 100644
 --- a/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6878-nothing-tetris.dts
 @@ -3,9 +3,13 @@
@@ -487,8 +487,8 @@ index 7dea407..e29601c 100644
  };
  
  &i2c2 {
-@@ -95,10 +99,92 @@
- 		focaltech,irq-gpio = <&pio 7 IRQ_TYPE_EDGE_FALLING>;
+@@ -94,10 +98,92 @@
+ 		reset-gpios = <&pio 6 GPIO_ACTIVE_LOW>;
  		focaltech,max-touch-number = <10>;
  		focaltech,display-coords = <0 0 1080 2400>;
 -		vdd-supply = <&touch_vdd_3v0>;
