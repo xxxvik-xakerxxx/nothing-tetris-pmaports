@@ -543,7 +543,6 @@ index d5b40c1..c873a4a 100644
  #if (CONNAC20_CHIPID == 6885)
  	#include "platform_6885.h"
 diff --git a/connectivity/bt/mt66xx/include/btmtk_define.h b/connectivity/bt/mt66xx/include/btmtk_define.h
-index 3b76cd2..c5f730e 100644
 --- a/connectivity/bt/mt66xx/include/btmtk_define.h
 +++ b/connectivity/bt/mt66xx/include/btmtk_define.h
 @@ -20,7 +20,7 @@
@@ -555,6 +554,14 @@ index 3b76cd2..c5f730e 100644
  
  /* Define for proce node */
  #include <linux/proc_fs.h>
+@@ -28,7 +28,6 @@
+ 
+ /* Define for whole chip reset */
+ #include <linux/of.h>
+-#include <linux/of_gpio.h>
+ 
+ #include <linux/kthread.h>
+ #include <linux/freezer.h>
 diff --git a/connectivity/common/Kbuild b/connectivity/common/Kbuild
 index d767814..2cea447 100644
 --- a/connectivity/common/Kbuild

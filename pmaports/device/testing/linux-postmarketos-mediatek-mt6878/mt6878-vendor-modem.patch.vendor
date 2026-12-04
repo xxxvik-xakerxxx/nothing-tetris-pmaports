@@ -375,28 +375,94 @@ index b3502c6..deff81d 100644
  	MD_DBGSYS_REG_DUMP = 0,
  	MD_BANK0_HW_REMAP,
 diff --git a/drivers/misc/mediatek/eccci/port/ccci_swtp.c b/drivers/misc/mediatek/eccci/port/ccci_swtp.c
-index 8401764..630effa 100644
 --- a/drivers/misc/mediatek/eccci/port/ccci_swtp.c
 +++ b/drivers/misc/mediatek/eccci/port/ccci_swtp.c
-@@ -5,6 +5,7 @@
+@@ -4,14 +4,13 @@
+  */
  #include <linux/kernel.h>
  #include <linux/delay.h>
- #include <linux/gpio.h>
+-#include <linux/gpio.h>
 +#include <linux/gpio/consumer.h>
  #include <linux/irq.h>
  #include <linux/interrupt.h>
  #include <linux/of.h>
-@@ -234,8 +235,8 @@ static void swtp_init_delayed_work(struct work_struct *work)
- 			swtp_data.gpiopin[i] =
- 				of_get_named_gpio(node, "deb-gpios", 0);
+ #include <linux/of_fdt.h>
+ #include <linux/of_irq.h>
+ #include <linux/of_address.h>
+-#include <linux/of_gpio.h>
+ 
+ #include "ccci_debug.h"
+ #include "ccci_config.h"
+@@ -188,6 +187,8 @@
+ #endif
+ 	u32 ints1[2] = { 0, 0 };
+ 	struct device_node *node = NULL;
++	struct gpio_desc *gpio;
++	unsigned int debounce;
+ 
+ 	CCCI_NORMAL_LOG(-1, SYS, "%s at the begin...\n", __func__);
+ 	CCCI_BOOTUP_LOG(-1, SYS, "%s at the begin...\n", __func__);
+@@ -215,6 +216,7 @@
+ 				CCCI_LEGACY_ERR_LOG(0, SYS,
+ 					"%s:swtp%d get debounce fail\n",
+ 					__func__, i);
++				of_node_put(node);
+ 				break;
+ 			}
+ 
+@@ -224,20 +226,32 @@
+ 				CCCI_LEGACY_ERR_LOG(0, SYS,
+ 					"%s:swtp%d get interrupts fail\n",
+ 					__func__, i);
++				of_node_put(node);
+ 				break;
+ 			}
+ #ifdef CONFIG_MTK_EIC /* for chips before mt6739 */
+-			swtp_data.gpiopin[i] = ints[0];
+-			swtp_data.setdebounce[i] = ints[1];
+-#else /* for mt6739,and chips after mt6739 */
+-			swtp_data.setdebounce[i] = ints[0];
+-			swtp_data.gpiopin[i] =
+-				of_get_named_gpio(node, "deb-gpios", 0);
++			gpio = gpio_to_desc(ints[0]);
++			debounce = ints[1];
++#else
++			gpio = fwnode_gpiod_get(of_fwnode_handle(node), "deb",
++					       GPIOD_ASIS, irq_name[i]);
++			debounce = ints[0];
  #endif
 -			gpio_set_debounce(swtp_data.gpiopin[i],
 -				swtp_data.setdebounce[i]);
-+			gpiod_set_debounce(gpio_to_desc(swtp_data.gpiopin[i]),
-+					   swtp_data.setdebounce[i]);
++			if (IS_ERR_OR_NULL(gpio)) {
++				ret = gpio ? PTR_ERR(gpio) : -EINVAL;
++			} else {
++				ret = gpiod_set_debounce(gpio, debounce);
++#ifndef CONFIG_MTK_EIC
++				gpiod_put(gpio);
++#endif
++			}
++			if (ret)
++				CCCI_LEGACY_ERR_LOG(0, SYS,
++					"swtp%d: cannot configure GPIO debounce: %d\n",
++					i, ret);
  			swtp_data.eint_type[i] = ints1[1];
  			swtp_data.irq[i] = irq_of_parse_and_map(node, 0);
++			of_node_put(node);
  
+ 			ret = request_irq(swtp_data.irq[i],
+ 				swtp_irq_handler, IRQF_TRIGGER_NONE,
+diff --git a/drivers/misc/mediatek/eccci/port/ccci_swtp.h b/drivers/misc/mediatek/eccci/port/ccci_swtp.h
+--- a/drivers/misc/mediatek/eccci/port/ccci_swtp.h
++++ b/drivers/misc/mediatek/eccci/port/ccci_swtp.h
+@@ -25,8 +25,6 @@
+ struct swtp_t {
+ 	unsigned int	curr_mode;
+ 	unsigned int	irq[MAX_PIN_NUM];
+-	unsigned int	gpiopin[MAX_PIN_NUM];
+-	unsigned int	setdebounce[MAX_PIN_NUM];
+ 	unsigned int	eint_type[MAX_PIN_NUM];
+ 	unsigned int	gpio_state[MAX_PIN_NUM];
+ 	int	tx_power_mode;
 diff --git a/drivers/misc/mediatek/eccci/port/port_proxy.c b/drivers/misc/mediatek/eccci/port/port_proxy.c
 index 2f704be..9b69a08 100644
 --- a/drivers/misc/mediatek/eccci/port/port_proxy.c
