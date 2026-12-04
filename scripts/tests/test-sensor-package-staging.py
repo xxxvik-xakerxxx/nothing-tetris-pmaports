@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Check the real overlay staging path without applying unrelated patches."""
+"""Check the sensor package staging used by the standard image."""
 from pathlib import Path
-import os
 import re
 import subprocess
 import tempfile
@@ -15,15 +14,8 @@ class SensorPackageStaging(unittest.TestCase):
     def test_all_local_package_sources_are_staged_unchanged(self):
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary)
-            # Git is only used to recognize already-applied unrelated patches.
-            tools = tree / "tools"
-            tools.mkdir()
-            git = tools / "git"
-            git.write_text("#!/bin/sh\nexit 0\n")
-            git.chmod(0o755)
             subprocess.run(
-                ["sh", str(ROOT / "scripts/apply-pmaports-patches.sh"), str(tree)],
-                env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+                ["sh", str(ROOT / "scripts/stage-sensor-proxy-package.sh"), str(tree)],
                 check=True, capture_output=True, text=True)
             staged = tree / "device/testing/iio-sensor-proxy-tetris"
             self.assertEqual((staged / "APKBUILD").read_bytes(),

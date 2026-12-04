@@ -2,18 +2,7 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-pmaports_tree=${1:?usage: apply-pmaports-patches.sh /path/to/pmaports}
-
-for patch in "$repo_root"/pmaports-patches/*.patch; do
-	if git -C "$pmaports_tree" apply --reverse --check "$patch" 2>/dev/null; then
-		echo "pmaports patch already applied: ${patch##*/}"
-		continue
-	fi
-	git -C "$pmaports_tree" apply "$patch" || {
-		echo "pmaports patch does not apply cleanly: $patch" >&2
-		exit 1
-	}
-done
+pmaports_tree=${1:?usage: stage-sensor-proxy-package.sh /path/to/pmaports}
 
 # Keep the standalone CI-tested backend and the rootfs package on one source.
 sensor_pkg="$pmaports_tree/device/testing/iio-sensor-proxy-tetris"

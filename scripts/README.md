@@ -9,7 +9,7 @@ Build/package helpers used by CI remain here; do not run all scripts as a batch.
 | Task | Tool |
 | --- | --- |
 | Overlay/package validation | `validate-pmaports-overlay.sh` |
-| Apply overlay and kernel config | `apply-pmaports-patches.sh`, `apply-kernel-config-overlay.sh` |
+| Stage the sensor package and apply kernel config | `stage-sensor-proxy-package.sh`, `apply-kernel-config-overlay.sh` |
 | Verify downloaded install image | `verify-ci-install-artifacts.sh` |
 | Preserve exact CI kernel exports/config/DTB | `collect-kernel-build-evidence.py` |
 | Verify radio bundle | `verify-radio-live-artifact.sh` |

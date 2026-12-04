@@ -1,6 +1,6 @@
 # USB stable identity
 
-Status: staged, default-off, untested on device.
+Status: tested separately in CI; not included in the standard Linux 7.2 image.
 
 The pmaports patch adds an opt-in initramfs mechanism that hashes a validated
 binary property below `/sys/firmware/devicetree/base/chosen/` and derives
