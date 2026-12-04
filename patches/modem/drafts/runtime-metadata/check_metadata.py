@@ -204,6 +204,7 @@ def native_ci(vendor, uboot, stock_container):
         raise ValueError('native C is GitHub CI-only')
     lifecycle = load('metadata_ci_function_extract', HERE.parent / 'runtime-lifecycle/check_lifecycle.py')
     fixture, producer_test = native_fixture_sources(vendor)
+    compiler = os.environ.get('CC', 'clang')
     with tempfile.TemporaryDirectory(prefix='metadata-native-') as temp:
         root = Path(temp)
         names = ('tetris_modem_layout.c', 'tetris_modem_layout.h', 'tetris_modem_bundle.h',
@@ -223,7 +224,7 @@ def native_ci(vendor, uboot, stock_container):
             (root / name).write_bytes((HERE / name).read_bytes())
         (root / 'producer_test.c').write_text(producer_test)
         binary = root / 'roundtrip'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+        subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
             '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g',
             '-DTETRIS_MODEM_LAYOUT_HOST_TEST', '-I', str(root),
             *(str(root / name) for name in ('tetris_modem_layout.c', 'tetris_modem_emi.c',
@@ -237,7 +238,7 @@ def native_ci(vendor, uboot, stock_container):
                                for name in ('tetris_brom_result', 'tetris_descriptor_bytes'))
         (root / 'test_handoff.c').write_text((HERE / 'test_handoff.c').read_text().replace(
             '/* DECODERS */', decoders))
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+        subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
             '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g',
             str(root / 'test_handoff.c'), '-o', str(root / 'handoff')], check=True)
         subprocess.run([str(root / 'handoff')], env=env, check=True)
@@ -249,7 +250,7 @@ def native_ci(vendor, uboot, stock_container):
             for name in ('tetris_nomap_resource', 'tetris_retained_nomap', 'tetris_owned_banks'))
         (root / 'test_reservations.c').write_text((HERE / 'test_reservations.c').read_text().replace(
             '/* OF_ADAPTER */', adapter))
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+        subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
             '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g',
             '-I', str(root), str(root / 'test_reservations.c'),
             '-o', str(root / 'reservations')], check=True)

@@ -119,8 +119,8 @@ jobs:
             clang21=21.1.8-r3 llvm21=21.1.8-r1 lld21=21.1.8-r1
       - uses: actions/checkout@v6
         with:
-          # This job checks the recorded Linux 6.18 / r181 module interfaces.
-          ref: ${{ env.TETRIS_LINUX_618_OVERLAY }}
+          # The frozen HIF resource evidence includes the SHA256 of this exact APKBUILD.
+          ref: 5d507e51cfa665f069d3a17fcd143859542ba9fe
       - name: Fetch exact bootloader planner
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
